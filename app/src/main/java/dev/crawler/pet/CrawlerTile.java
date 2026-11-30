@@ -38,7 +38,7 @@ public class CrawlerTile extends TileService {
         boolean on = CrawlerService.isRunning() && Prefs.get(this).getBoolean(Prefs.ENABLED, true);
         t.setState(on ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
         if (Build.VERSION.SDK_INT >= 29) {
-            t.setSubtitle(!CrawlerService.isRunning() ? "Einrichten" : (on ? "krabbelt" : "schläft"));
+            t.setSubtitle(!CrawlerService.isRunning() ? "Einrichten" : (on ? "krabbeln" : "schlafen"));
         }
         t.updateTile();
     }

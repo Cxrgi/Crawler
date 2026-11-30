@@ -3,6 +3,6 @@
     <string name="app_name">Crawler</string>
     <string name="service_label">Crawler (Bildschirm-Spinne)</string>
     <string name="tile_label">Crawler</string>
-    <string name="service_summary">Lässt CRAWLER/02 über deinen Bildschirm krabbeln.</string>
-    <string name="service_description">Crawler ist ein rein optisches Bildschirm-Haustier. Die Bedienungshilfe wird nur benutzt, um zu erkennen, wo auf dem Bildschirm App-Icons und Wörter sind, damit sich die Spinne mit ihren Beinen daran festhalten kann. Es werden keine Inhalte gespeichert, gesendet oder ausgewertet, und Crawler führt keine Aktionen für dich aus. Die App hat keine Internet-Berechtigung.</string>
+    <string name="service_summary">Lässt die Crawler-Spinnen über deinen Bildschirm krabbeln.</string>
+    <string name="service_description">Crawler ist ein rein optisches Bildschirm-Haustier. Die Bedienungshilfe wird nur benutzt, um zu erkennen, wo auf dem Bildschirm App-Icons, Wörter, Tastatur und Statusleiste sind, damit sich die Spinnen daran festhalten können, und um zu merken, wann getippt, gescrollt oder eine Benachrichtigung angezeigt wird. Die Spinne „V2 Shade“ misst außerdem grob die Helligkeit des Bildschirms (dafür die Screenshot-Berechtigung); das Bild wird sofort auf ein grobes Raster verkleinert und verworfen. Es werden keine Inhalte gespeichert, gesendet oder ausgewertet, und Crawler führt keine Aktionen für dich aus. Die App hat keine Internet-Berechtigung.</string>
 </resources>
