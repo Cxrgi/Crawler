@@ -17,7 +17,7 @@ Im Menü lassen sich eine oder mehrere Spinnen gleichzeitig einschalten. Im blau
 | **Crawler V1** | `CRAWLER/01` | Das Original: krabbelt und hält sich an Icons, Buttons und Wörtern fest. |
 | **Crawler V2** | `CRAWLER/02` | V1 + spinnt Fäden und kleine Netze, seilt sich beim Scrollen ab, tanzt beim Tippen über die Tastatur, rennt bei Benachrichtigungen zur Statusleiste, schläft ein, wenn du nichts machst, und liebt bestimmte Wörter. |
 | **Crawler V2 Shade** | `CRAWLER/02 SHADE` | V2, die je nach Hintergrund schwarz oder weiß wird. |
-| **Crawler V2 Glitch** | `CRAWLER/02 GLITCH` | V2 mit einem Gelenk mehr pro Bein und Glitch-Look (Farbversatz, Pixelrauschen, Bildfehler). |
+| **Crawler V2 Glitch** | `CRAWLER/02 GLITCH` | V2 mit einem Gelenk mehr pro Bein und Glitch-Look. Zufällige Glitches im Comic-/Multiversum-Stil: ruckelt „auf Zweien“, Farbgeister in Cyan/Magenta/Gelb, zerschnittene und verschobene Blöcke, Pixel-Zerfall, Invertier-Blitze, Comic-Rasterpunkte. Springt beim Laufen manchmal per Glitch ein Stück nach vorne und teleportiert sich weg, wenn man sie erschreckt. |
 
 Varianten sind dieselbe Version mit einem Extra – eine neue Nummer (V3 …) gibt es erst, wenn eine neue
 Hauptversion alles Bisherige übernimmt.
@@ -26,6 +26,8 @@ Für alle Spinnen einstellbar: Größe, Tempo, Schild, Markierung der gegriffene
 **„Reagiert aufs Tippen“** (in der Nähe getippt → sie flüchtet, weiter weg → sie schaut manchmal neugierig nach).
 
 ![V2 Launen](docs/v2-moods.png)
+
+![V2 Glitch](docs/glitch.png)
 
 ## Akku
 
@@ -37,7 +39,7 @@ Für alle Spinnen einstellbar: Größe, Tempo, Schild, Markierung der gegriffene
 
 ## Installieren
 
-1. `release/Crawler-2.0.apk` aufs Handy laden und installieren (Installation aus unbekannten Quellen erlauben).
+1. `release/Crawler-2.1.apk` aufs Handy laden und installieren (Installation aus unbekannten Quellen erlauben).
 2. App **Crawler** öffnen → **Bedienungshilfe einschalten** → „Crawler“ aktivieren.
 3. Kommt „Eingeschränkte Einstellung“: *App-Info → ⋮ oben rechts → Eingeschränkte Einstellungen zulassen*,
    dann Schritt 2 wiederholen.

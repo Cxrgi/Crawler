@@ -233,6 +233,30 @@ public class CrawlerRenderTest {
     }
 
     @Test
+    public void glitchBursts() throws Exception {
+        dir.mkdirs();
+        CrawlerView v = makeView(4);
+        List<Anchor> anchors = screen(null);
+        scan(v, anchors, null);
+        Spider s = v.world.spiders.get(0);
+        int saved = 0, active = 0;
+        for (int f = 0; f < 60 * 90 && saved < 30; f++) {
+            v.world.lastUserActivity = SystemClock.uptimeMillis();
+            v.step(1f / 60);
+            if (s.glitching() && (active++ % 4 == 0)) {
+                frame(v, anchors, null, "tmp");
+                Bitmap crop = Bitmap.createBitmap(bmp,
+                        (int) Math.max(0, Math.min(W - 700, s.x - 350)),
+                        (int) Math.max(0, Math.min(H - 700, s.y - 350)), 700, 700);
+                try (FileOutputStream out = new FileOutputStream(new File(dir, String.format("glitch_%03d.png", saved++)))) {
+                    crop.compress(Bitmap.CompressFormat.PNG, 100, out);
+                }
+            }
+        }
+        assertTrue(saved > 5);
+    }
+
+    @Test
     public void previews() throws Exception {
         dir.mkdirs();
         Bitmap b = Bitmap.createBitmap(4 * 300, 300, Bitmap.Config.ARGB_8888);

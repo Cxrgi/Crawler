@@ -72,8 +72,9 @@ final class Spider {
     // V3 Farbe
     private float lightMix, lumTimer;
     private boolean wantLight;
-    // V4 Glitch
-    private float glitchTimer = 2.5f, glitchBurst;
+    // V2 Glitch
+    private final GlitchFx fx;
+    private float glitchHopTimer = 3f;
     private final Random grnd = new Random();
     private Bitmap noise;
     private BitmapShader noiseShader;
@@ -105,6 +106,7 @@ final class Spider {
             l.bend = l.side;
             legs[i] = l;
         }
+        fx = kind.glitch ? new GlitchFx(world.density) : null;
         Paint.Cap cap = kind.glitch ? Paint.Cap.SQUARE : Paint.Cap.ROUND;
         for (Paint p : new Paint[]{femur, tibia, figStroke, shadowStroke}) {
             p.setStyle(Paint.Style.STROKE);
@@ -225,7 +227,7 @@ final class Spider {
         if (state == TRAVEL || state == RAPPEL) return true;
         if (Math.abs(vx) + Math.abs(vy) > 3 * dp) return true;
         for (Leg l : legs) if (l.stepping) return true;
-        if (danceTimer > 0 || glitchBurst > 0) return true;
+        if (danceTimer > 0 || glitching()) return true;
         if (state == SLEEP && curl < 1) return true;
         return kind.adaptive && Math.abs(lightMix - (wantLight ? 1 : 0)) > 0.01f;
     }
@@ -444,6 +446,7 @@ final class Spider {
             startle = 1.4f;
             danceTimer = 0;
             beginTravelTo(5f);
+            if (fx != null) glitchJump(0.5f);
         } else if (d < 600 * dp && rnd.nextFloat() < 0.45f) {
             // neugierig hinlaufen
             Anchor snap = nearestAnchor(tx, ty, 60 * dp);
@@ -898,18 +901,48 @@ final class Spider {
         wantLight = m > 0.5f;
     }
 
+    boolean glitching() {
+        return fx != null && fx.active();
+    }
+
     private void updateGlitch(float dt) {
-        if (state == SLEEP) {
-            glitchBurst = 0;
-            return;
+        if (fx.update(dt, state == SLEEP)) rebuildNoise();
+        // ab und zu ein Glitch-Sprung nach vorne (teleportiert ein Stück)
+        if (state == TRAVEL) {
+            glitchHopTimer -= dt;
+            if (glitchHopTimer <= 0) {
+                glitchHopTimer = 2.5f + rnd.nextFloat() * 4f;
+                if (dist(x, y, targetX, targetY) > 130 * dp && rnd.nextFloat() < 0.6f) glitchJump(0.45f);
+            }
         }
-        glitchTimer -= dt;
-        if (glitchTimer <= 0 && glitchBurst <= 0) {
-            glitchBurst = 0.1f + rnd.nextFloat() * 0.3f;
-            glitchTimer = 1.8f + rnd.nextFloat() * 4.5f;
-            rebuildNoise();
+    }
+
+    /** Teleportiert einen Teil der Strecke zum Ziel, mit großem Glitch. */
+    private void glitchJump(float frac) {
+        float dx = (targetX - x) * frac, dy = (targetY - y) * frac;
+        float len = (float) Math.hypot(dx, dy), max = 110 * dp;
+        if (len > max) {
+            dx *= max / len;
+            dy *= max / len;
         }
-        if (glitchBurst > 0) glitchBurst -= dt;
+        float nx = clamp(x + dx, margin(), w.width - margin()), ny = clamp(y + dy, margin(), w.height - margin());
+        dx = nx - x;
+        dy = ny - y;
+        x = nx;
+        y = ny;
+        for (Leg l : legs) {
+            l.footX += dx;
+            l.footY += dy;
+            l.fromX += dx;
+            l.fromY += dy;
+            l.toX += dx;
+            l.toY += dy;
+            l.grip = null;
+            l.pendingGrip = null;
+            l.lost = true;
+        }
+        rebuildNoise();
+        fx.trigger(true);
     }
 
     private void rebuildNoise() {
@@ -1005,22 +1038,14 @@ final class Spider {
 
         drawShadow(c, state == RAPPEL ? 3.2f : 1f);
 
-        if (kind.glitch) {
-            float off = glitchBurst > 0 ? 5 * dp : 1.6f * dp;
-            drawFigure(c, 0x9900E5FF, -off, 0);
-            drawFigure(c, 0x99FF2D95, off, glitchBurst > 0 ? 2 * dp : 0);
-        }
-        if (kind.glitch && glitchBurst > 0) {
-            float top = y - 150 * dp, band = 300 * dp / 7;
-            for (int i = 0; i < 7; i++) {
-                c.save();
-                c.clipRect(0, top + i * band, w.width, top + (i + 1) * band);
-                float sx = grnd.nextFloat() < 0.45f ? 0 : (grnd.nextFloat() - 0.5f) * 26 * dp;
-                c.translate(sx, 0);
-                drawMain(c, ink);
-                c.restore();
-            }
+        if (glitching()) {
+            fx.draw(c, fc -> drawMain(fc, ink), x, y, 140 * dp, dp);
         } else {
+            if (kind.glitch) {
+                // ruhiger Zustand: leichter Druckversatz
+                drawFigure(c, 0x9900E5FF, -1.6f * dp, 0);
+                drawFigure(c, 0x99FF2D95, 1.6f * dp, 0);
+            }
             drawMain(c, ink);
         }
 
@@ -1170,9 +1195,10 @@ final class Spider {
         else if (favTimer > 0 && favWord != null) l2 = "♥ " + favWord.toUpperCase(Locale.ROOT);
         else if (keyHop) l2 = "tap tap";
         else l2 = Math.round(state == TRAVEL ? dist(x, y, targetX, targetY) : lastTrip) + " px";
-        if (kind.glitch && glitchBurst > 0) {
-            l1 = scramble(l1);
-            l2 = scramble(l2);
+        Random gr = glitching() ? fx.stepRandom(7) : null;
+        if (gr != null) {
+            l1 = scramble(l1, gr);
+            l2 = scramble(l2, gr);
         }
         float pad = 4 * w.density;
         float lh = labelText.getTextSize() * 1.15f;
@@ -1181,13 +1207,22 @@ final class Spider {
         float lx = x + 30 * dp, ly = y - 12 * dp - h / 2;
         if (lx + tw > w.width - 4 * w.density) lx = x - 30 * dp - tw;
         ly = clamp(ly, 4 * w.density, w.height - h - 4 * w.density);
-        if (kind.glitch && glitchBurst > 0) lx += (grnd.nextFloat() - 0.5f) * 10 * dp;
+        if (gr != null) {
+            // Schild zuckt, flackert in Glitch-Farben und hat einen Farbschatten
+            lx += (gr.nextFloat() - 0.5f) * 14 * dp;
+            int[] bgs = {BLUE, BLUE, 0xFFFF2D95, 0xFF00B8D4, 0xFF0E0E0E};
+            float sh = (2 + gr.nextFloat() * 4) * dp;
+            labelBg.setColor(gr.nextBoolean() ? 0xFF00E5FF : 0xFFFF2D95);
+            c.drawRect(lx + sh, ly - sh * 0.4f, lx + tw + sh, ly + h - sh * 0.4f, labelBg);
+            labelBg.setColor(bgs[gr.nextInt(bgs.length)]);
+        }
         c.drawRect(lx, ly, lx + tw, ly + h, labelBg);
+        labelBg.setColor(BLUE);
         c.drawText(l1, lx + pad, ly + pad * 0.6f + lh * 0.85f, labelText);
         c.drawText(l2, lx + pad, ly + pad * 0.6f + lh * 1.85f, labelText);
     }
 
-    private String scramble(String s) {
+    private static String scramble(String s, Random grnd) {
         String glyphs = "#@%&$/\\_01<>";
         char[] ch = s.toCharArray();
         for (int i = 0; i < ch.length; i++) {
