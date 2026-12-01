@@ -4,6 +4,78 @@ using Crawler.Brain;
 // Aufruf: tok <gguf> <text>        → Token-IDs
 //         gen <gguf> <system> <user> [greedy]
 var mode = args[0];
+if (mode == "see")
+{
+    // see <modell> <augen> <bild.png> <größe 896|448> <token pro Seite 16|8> <frage>
+    using var gm = new Gguf(args[1]);
+    var lm = new Model(gm, 768, Environment.ProcessorCount);
+    lm.RepeatPenalty = 1f;
+    var sw = Stopwatch.StartNew();
+    using var eyes = new Eyes(new Gguf(args[2]), lm.Pool);
+    Console.WriteLine($"Augen geladen in {sw.Elapsed.TotalSeconds:0.0}s: {eyes.Info}");
+    int size = int.Parse(args[4]), per = int.Parse(args[5]);
+    using var src = SkiaSharp.SKBitmap.Decode(args[3]);
+    using var img = src.Resize(new SkiaSharp.SKImageInfo(size, size), new SkiaSharp.SKSamplingOptions(SkiaSharp.SKFilterMode.Linear));
+    var rgb = new byte[size * size * 3];
+    for (int y = 0; y < size; y++)
+        for (int x = 0; x < size; x++)
+        {
+            var c = img.GetPixel(x, y);
+            int o = (y * size + x) * 3;
+            rgb[o] = c.Red; rgb[o + 1] = c.Green; rgb[o + 2] = c.Blue;
+        }
+    sw.Restart();
+    var emb = eyes.Encode(rgb, size, per, out int nTok);
+    double tEnc = sw.Elapsed.TotalSeconds;
+    sw.Restart();
+    var answer = lm.GenerateWithImage("<start_of_turn>user\n<start_of_image>", emb, "<end_of_image>\n" + args[6] + "<end_of_turn>\n<start_of_turn>model\n", 60, 0);
+    Console.WriteLine($"Bild {size}px → {nTok} Token: Augen {tEnc:0.0}s (Matrizen {Eyes.LastMatMul:0.0}s, Aufmerksamkeit {Eyes.LastAttention:0.0}s), Sprachmodell {sw.Elapsed.TotalSeconds:0.0}s\n{answer}");
+    return;
+}
+if (mode == "look")
+{
+    // look <modell> <augen> <app> <fenstertitel> <bild.png>... : echte Thinker-Pipeline mit Bildschirmfoto
+    var mf = args[1]; var ef = args[2];
+    using var th = new Thinker(Crawler.Core.AiContext.System, () => (mf, 0L, new FileInfo(mf).Length), () => (ef, 0L, new FileInfo(ef).Length));
+    var sw0 = Stopwatch.StartNew();
+    while (!th.CanSee && !th.EyesStatus.StartsWith("Fehler") && !th.EyesStatus.StartsWith("kein")) Thread.Sleep(200);
+    Console.WriteLine($"{th.Status} · Augen: {th.EyesStatus} ({sw0.Elapsed.TotalSeconds:0}s)");
+    var scene = new Crawler.Core.Scene(1f);
+    scene.SetSize(1920, 1080);
+    scene.SetLook(100, 100, true, true, false, true);
+    scene.SetActive(new[] { 5 });
+    var sp = scene.World.Spiders[0];
+    var done = new AutoResetEvent(false);
+    string got = null;
+    th.Done += (tag, text) => { got = text; done.Set(); };
+    for (int i = 5; i < args.Length; i++)
+    {
+        scene.SetAppInfo(args[3], 12, 0, args[4]);
+        using var src = SkiaSharp.SKBitmap.Decode(args[i]);
+        int n = Thinker.ImageSize;
+        using var img = src.Resize(new SkiaSharp.SKImageInfo(n, n), new SkiaSharp.SKSamplingOptions(SkiaSharp.SKFilterMode.Linear));
+        var rgb = new byte[n * n * 3];
+        for (int y = 0; y < n; y++)
+            for (int x = 0; x < n; x++)
+            {
+                var c = img.GetPixel(x, y);
+                int o = (y * n + x) * 3;
+                rgb[o] = c.Red; rgb[o + 1] = c.Green; rgb[o + 2] = c.Blue;
+            }
+        for (int k = 0; k < 3; k++)
+        {
+            var ticket = new Crawler.Core.AiTicket(sp, k, false, sp.AiRecent.ToArray(), true);
+            var brief = Crawler.Core.AiContext.Build(sp, "look", null, scene.World);
+            if (i == 5 && k == 0) Console.WriteLine("---- Steckbrief ----\n" + brief + "\n----");
+            var sw = Stopwatch.StartNew();
+            th.Request(ticket, brief, raw => Crawler.Core.AiContext.Accept(raw, ticket), () => rgb);
+            done.WaitOne();
+            Console.WriteLine($"[{Path.GetFileName(args[i])} {sw.Elapsed.TotalSeconds:0}s] gesehen: {th.LastSeen}\n   → {got ?? "(verworfen)"}");
+            if (got != null) sp.AiRecent.Add(got);
+        }
+    }
+    return;
+}
 if (mode == "session")
 {
     // simulierte Sitzung mit echtem App-Code (Kontext, Themen, Filter) und eingebautem Modell

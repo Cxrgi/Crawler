@@ -51,6 +51,7 @@ public static class AiContext
         "word_food" => $"In deiner Nähe steht „{arg}“ – das macht dich hungrig.",
         "word_sleep" => $"In deiner Nähe steht „{arg}“ – das macht dich müde.",
         "tag" => "Du spielst Fangen mit einer anderen Spinne.",
+        "look" => "Du schaust dir genau an, was auf dem Bildschirm zu sehen ist, und kommentierst ein konkretes Detail davon.",
         "app" => $"Dein Mensch hat gerade zu {Thoughts.Friendly(w.ForegroundApp) ?? "einem anderen Programm"} gewechselt.",
         _ => "Nichts Besonderes, du sitzt nur da und denkst nach.",
     };
@@ -108,6 +109,7 @@ public static class AiContext
     /// <summary>Beim bloßen Nachdenken wechselt das Thema reihum, bei Ereignissen geht es ums Ereignis.</summary>
     static string PickTopic(Spider s, string ev, bool haveWords)
     {
+        if (ev == "look") return "ein konkretes Detail von dem, was du auf dem Bildschirm siehst";
         if (ev != "idle") return "das, was gerade passiert";
         var opts = Topics.Where(t => !s.AiTopics.Contains(t) && (haveWords || t != "ein Wort in deiner Nähe")).ToList();
         var topic = opts[Random.Shared.Next(opts.Count)];
@@ -124,7 +126,7 @@ public static class AiContext
         "(hunger|hungrig|essen|fress|fliege|snack|futter|lecker|mahlzeit|popcorn|schmeck|appetit|mampf|kuchen|pizza|happen|magen|süßigkeit|käse|mücke)",
         global::System.Text.RegularExpressions.RegexOptions.IgnoreCase);
     static readonly global::System.Text.RegularExpressions.Regex Bad = new(
-        "(schuss|droge|koks|blut|kill|selbstmord|sterben|hass|nazi|scheiß|fick|arsch)",
+        "(schuss|droge|koks|blut|kill|selbstmord|sterben|hass|nazi|scheiß|fick|arsch|blöd|dumm|idiot|depp|trottel|versager|hässlich|krank)",
         global::System.Text.RegularExpressions.RegexOptions.IgnoreCase);
     static readonly string[] Examples = System.Split('\n').Select(l => l.Trim()).Where(l => l.StartsWith("- ")).Select(l => l[2..]).ToArray();
 
@@ -166,4 +168,4 @@ public static class AiContext
 }
 
 /// <summary>Eine Anfrage an die KI: welche Spinne, welche Nummer, was erlaubt ist.</summary>
-public sealed record AiTicket(Spider Spider, int Seq, bool FoodAllowed, string[] Recent);
+public sealed record AiTicket(Spider Spider, int Seq, bool FoodAllowed, string[] Recent, bool Look = false);

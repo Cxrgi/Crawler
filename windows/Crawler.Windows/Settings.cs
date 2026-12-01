@@ -22,6 +22,8 @@ public sealed class Settings
     public bool Thoughts { get; set; }
     public int V3Count { get; set; } = 1;
     public bool AiThoughts { get; set; } = true;
+    /// <summary>V3 darf ab und zu auf den Bildschirm schauen (wenn die Augen-Datei da ist).</summary>
+    public bool Eyes { get; set; } = true;
 
     public static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Crawler");
     static string FilePath => Path.Combine(Dir, "settings.json");

@@ -80,7 +80,10 @@ public sealed partial class Spider
             if (idleThoughtTimer <= 0)
             {
                 idleThoughtTimer = 45 + rnd.NextSingle() * 75;
-                Think_("idle");
+                // ab und zu richtig hinschauen (dauert länger, daher selten)
+                if (nextLook < 0) nextLook = w.Now + 60_000; // erst nach einer Minute zum ersten Mal
+                bool look = w.CanSee?.Invoke() == true && w.Now >= nextLook;
+                Think_(look ? "look" : "idle");
             }
         }
 
@@ -745,7 +748,8 @@ public sealed partial class Spider
     }
 
     // ------------------------------------------------------------ Gedanken
-    long aiPendingSince;
+    long aiPendingSince, aiPendingLimit = 15000;
+    long nextLook = -1;
     int aiSeq;
     /// <summary>Letzte KI-Gedanken und Themen (gegen Wiederholungen).</summary>
     public readonly List<string> AiRecent = new();
@@ -754,23 +758,27 @@ public sealed partial class Spider
     void Think_(string ev, string arg = null)
     {
         if (!Kind.Smart || !w.Thoughts) return;
-        bool idle = ev == "idle";
+        bool look = ev == "look";
+        bool idle = ev == "idle" || look;
         if (!idle && thoughtCooldown > 0) return;
         if (idle && bubbleTimer > 0) return;
         // KI vorhanden: Situation beschreiben, das Modell formuliert im Hintergrund
         // neue Ereignisse ersetzen eine noch laufende Anfrage; Nachdenken (idle) wartet
-        bool pending = w.Now - aiPendingSince <= 15000;
+        bool pending = w.Now - aiPendingSince <= aiPendingLimit;
         if (w.AiRequest != null && (!pending || !idle))
         {
-            var ticket = new AiTicket(this, ++aiSeq, AiContext.FoodAllowed(this, ev), AiRecent.ToArray());
+            var ticket = new AiTicket(this, ++aiSeq, AiContext.FoodAllowed(this, ev), AiRecent.ToArray(), look);
+            if (look) nextLook = w.Now + 150_000 + rnd.Next(150_000); // alle 2,5–5 Minuten
             if (w.AiRequest(ticket, AiContext.Build(this, ev, arg, w)))
             {
                 aiPendingSince = w.Now;
+                aiPendingLimit = look ? 150_000 : 15000; // Hinschauen braucht deutlich länger
                 if (!idle) thoughtCooldown = 6f; // Nachdenken blockiert keine echten Ereignisse
                 return;
             }
         }
         if (w.AiRequest != null && pending && idle) return; // gleich kommt was
+        if (look) ev = "idle";
         var text = w.ThoughtGen.Make(this, ev, arg);
         if (string.IsNullOrEmpty(text)) return;
         ShowThought(text);
@@ -790,7 +798,7 @@ public sealed partial class Spider
         long waited = w.Now - aiPendingSince;
         aiPendingSince = 0;
         if (!w.Thoughts || State == Sleep && fallbackEvent != "sleep") return;
-        if (waited > 15000) return; // zu spät, passt nicht mehr
+        if (waited > aiPendingLimit) return; // zu spät, passt nicht mehr
         if (text != null)
         {
             ShowThought(text);
