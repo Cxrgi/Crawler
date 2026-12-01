@@ -4,18 +4,18 @@ namespace Crawler.Core;
 
 /// <summary>
 /// Eine Spinne: Körper + acht Beine mit inverser Kinematik, deren Füße sich an Wörtern,
-/// Icons und Buttons festhalten. Was sie zusätzlich kann, hängt von ihrer SpiderKind ab.
-/// (Port der Android-Version.)
+/// Icons und Buttons festhalten. Was sie zusätzlich kann, hängt von ihrer SpiderKind ab;
+/// das Verhalten von V3 steht in Spider.Smart.cs.
 /// </summary>
-public sealed class Spider
+public sealed partial class Spider
 {
-    public const int Rest = 0, Travel = 1, Rappel = 2, Sleep = 3;
+    public const int Rest = 0, Travel = 1, Rappel = 2, Sleep = 3, Leap = 4, Dead = 5;
 
     static readonly SKColor Pink = new(0xFFFF4F7B);
     static readonly SKColor Ink = new(0xFF0E0E0E);
     static readonly SKColor Light = new(0xFFF2F2F2);
     static readonly SKColor Blue = new(0xFF1F45FF);
-    const float RearDp = 22; // Spinnwarze hinten am Körper
+    const float RearDp = 22;
 
     public sealed class Leg
     {
@@ -33,6 +33,7 @@ public sealed class Spider
     public readonly Leg[] Legs = new Leg[8];
     readonly Random rnd = new();
     float dp;
+    bool skin; // Glitch-Skin aktiv
 
     public float X, Y, Vx, Vy, Heading;
     public int State = Rest;
@@ -42,6 +43,8 @@ public sealed class Spider
     float lastTrip;
     Anchor targetAnchor;
     float time;
+    /// <summary>Nummer, wenn mehrere Spinnen derselben Art laufen (0 = erste).</summary>
+    public int Instance;
 
     // Launen
     float startle, hopCooldown, keyHopTimer, notifyTimer, danceTimer, danceBase, favTimer, rappelCooldown;
@@ -50,19 +53,15 @@ public sealed class Spider
     float lastFavX = -1e9f, lastFavY = -1e9f;
     long lastFavAt = long.MinValue / 2;
 
-    // Abseilen
     float ropeX, ropeY, ropeLen, ropeMax, ext, extV, rappelT, swingAmp;
-    // Schlafen
     float curl;
     long sleptAt;
-    // Faden
     bool dragging;
     float dragX, dragY;
-    // Shade
     float lightMix, lumTimer;
     bool wantLight;
-    // Glitch
-    readonly GlitchFx fx;
+
+    GlitchFx fx;
     float glitchHopTimer = 3f;
     readonly Random grnd = new();
     SKBitmap noise;
@@ -84,20 +83,18 @@ public sealed class Spider
 
     static SKPaint Stroke() => new() { IsAntialias = true, Style = SKPaintStyle.Stroke };
 
-    public Spider(SpiderKind kind, World world)
+    public Spider(SpiderKind kind, World world, int instance = 0)
     {
         Kind = kind;
         w = world;
+        Instance = instance;
         for (int i = 0; i < 8; i++)
             Legs[i] = new Leg { Side = i < 4 ? -1 : 1, Index = i % 4, Bend = i < 4 ? -1 : 1 };
-        fx = kind.Glitch ? new GlitchFx(world.Density) : null;
-        var cap = kind.Glitch ? SKStrokeCap.Square : SKStrokeCap.Round;
-        foreach (var p in new[] { femur, tibia, figStroke, shadowStroke }) p.StrokeCap = cap;
         femur.Color = Ink;
         tibia.Color = Ink;
         shadowStroke.Color = new SKColor(0x2E000000);
         labelFont = new SKFont(Fonts.MonoBold, 11.5f * w.Density);
-        if (kind.Glitch) RebuildNoise();
+        if (kind.Smart) SmartInit();
         Geometry();
     }
 
@@ -105,6 +102,14 @@ public sealed class Spider
     public void Geometry()
     {
         dp = w.Density * w.Scale;
+        bool newSkin = w.GlitchSkin;
+        if (newSkin && fx == null) fx = new GlitchFx(w.Density);
+        if (newSkin && noise == null) RebuildNoise();
+        if (!newSkin) fx?.Release();
+        skin = newSkin;
+        var cap = skin ? SKStrokeCap.Square : SKStrokeCap.Round;
+        foreach (var p in new[] { femur, tibia, figStroke, shadowStroke }) p.StrokeCap = cap;
+
         float[] hipAlong = { 10, 4, -2, -8 };
         float[] restAng = { 38, 78, 112, 148 };
         float[] restRad = { 80, 68, 66, 82 };
@@ -118,7 +123,7 @@ public sealed class Spider
             double ang = restAng[i] * Math.PI / 180;
             l.RestAlong = (float)Math.Cos(ang) * restRad[i] * dp;
             l.RestSide = l.Side * (float)Math.Sin(ang) * restRad[i] * dp;
-            if (Kind.Jointed)
+            if (skin)
             {
                 l.C = 12 * dp;
                 l.A = (segA[i] - 5) * dp;
@@ -175,6 +180,7 @@ public sealed class Spider
                 var g = l.Stepping ? l.PendingGrip : l.Grip;
                 if (g != null) b.Union(SKRect.Inflate(g.R, 4, 4));
             }
+        if (Kind.Smart) SmartBounds(ref b);
         return b;
     }
 
@@ -188,8 +194,8 @@ public sealed class Spider
         notifyTimer -= dt;
         favTimer -= dt;
         if (Kind.Adaptive) UpdateColor(dt);
-        if (Kind.Glitch) UpdateGlitch(dt);
-        if (Kind.V2)
+        if (skin) UpdateGlitch(dt);
+        if (Kind.KeyHop)
         {
             bool ime = w.Ime != null;
             if (ime && !hadIme && State == Rest && rnd.NextSingle() < 0.6f) stateTimer = Math.Min(stateTimer, 0.2f);
@@ -200,8 +206,11 @@ public sealed class Spider
                 if (keyHopTimer <= 0 || !ime) keyHop = false;
             }
         }
+        if (Kind.Smart) SmartUpdate(dt);
         if (State == Sleep) DoSleep(dt);
         else if (State == Rappel) DoRappel(dt);
+        else if (State == Leap) DoLeap(dt);
+        else if (State == Dead) DoDead(dt);
         else
         {
             Think(dt);
@@ -214,19 +223,18 @@ public sealed class Spider
         foreach (var l in Legs) Solve(l);
     }
 
-    /// <summary>Braucht flüssige Bilder (sonst reicht der sparsame Ruhetakt).</summary>
     public bool IsBusy()
     {
-        if (State == Travel || State == Rappel) return true;
+        if (State is Travel or Rappel or Leap) return true;
         if (Math.Abs(Vx) + Math.Abs(Vy) > 3 * dp) return true;
         foreach (var l in Legs) if (l.Stepping) return true;
         if (danceTimer > 0 || Glitching()) return true;
-        if (State == Sleep && curl < 1) return true;
+        if ((State == Sleep || State == Dead) && curl < 1) return true;
+        if (Kind.Smart && SmartBusy()) return true;
         return Kind.Adaptive && Math.Abs(lightMix - (wantLight ? 1 : 0)) > 0.01f;
     }
 
-    /// <summary>Langsame Animationen im Ruhetakt (Zzz, Ping-Blase).</summary>
-    public bool WantsIdleRedraw() => State == Sleep || notifyTimer > 0;
+    public bool WantsIdleRedraw() => State == Sleep || notifyTimer > 0 || (Kind.Smart && SmartIdleRedraw());
 
     // ------------------------------------------------------------ Gehirn
     void Think(float dt)
@@ -234,7 +242,7 @@ public sealed class Spider
         stateTimer -= dt;
         if (State == Rest)
         {
-            if (Kind.V2 && !goingToNotify && notifyTimer <= 0 && danceTimer <= 0 && !keyHop
+            if (Kind.V2 && !Kind.Smart && !goingToNotify && notifyTimer <= 0 && danceTimer <= 0 && !keyHop
                 && w.IdleSeconds() > w.SleepThreshold())
             {
                 EnterSleep();
@@ -246,7 +254,7 @@ public sealed class Spider
                 Heading = danceBase + 0.32f * MathF.Sin(time * 20);
                 if (danceTimer <= 0) Heading = danceBase;
             }
-            else
+            else if (!Kind.Smart || SmartMayTwitch())
             {
                 twitchTimer -= dt;
                 if (twitchTimer <= 0)
@@ -255,11 +263,15 @@ public sealed class Spider
                     if (rnd.NextSingle() < 0.45f) Heading += (rnd.NextSingle() - 0.5f) * 0.6f;
                 }
             }
-            if (stateTimer <= 0) StartTravel();
+            if (stateTimer <= 0)
+            {
+                if (Kind.Smart) SmartChooseNext();
+                else StartTravel();
+            }
         }
         else
         {
-            if (startle > 0 || goingToNotify || keyHop) burstMoving = true;
+            if (startle > 0 || goingToNotify || keyHop || (Kind.Smart && SmartNoPause())) burstMoving = true;
             else
             {
                 burstTimer -= dt;
@@ -270,17 +282,26 @@ public sealed class Spider
                 }
             }
             float d = Dist(X, Y, TargetX, TargetY);
-            if (d < 10 * dp || stateTimer <= 0) Arrive();
+            if (d < 10 * dp || stateTimer <= 0)
+            {
+                if (Kind.Smart && SmartNextWaypoint()) return;
+                Arrive();
+            }
         }
     }
 
     void StartTravel()
     {
         PickTarget();
+        BeginTravel();
+    }
+
+    void BeginTravel()
+    {
         State = Travel;
         burstMoving = true;
         burstTimer = 0.5f + rnd.NextSingle();
-        if (Kind.V2 && !keyHop && rnd.NextSingle() < 0.55f)
+        if (Kind.Silk && !keyHop && rnd.NextSingle() < 0.55f)
         {
             Spinneret(p1);
             dragging = true;
@@ -300,6 +321,7 @@ public sealed class Spider
             goingToNotify = false;
             notifyTimer = 3.5f;
             rest = 3.8f;
+            if (Kind.Smart) Think_("notify");
         }
         else if (keyHop) rest = 0.1f + rnd.NextSingle() * 0.5f;
         else if (Kind.V2 && targetAnchor != null && targetAnchor.Fav)
@@ -312,28 +334,34 @@ public sealed class Spider
             lastFavX = targetAnchor.R.MidX;
             lastFavY = targetAnchor.R.MidY;
             lastFavAt = w.Now;
+            if (Kind.Smart) Think_("fav", favWord);
         }
-        else if (Kind.V2 && rest > 1.6f && rnd.NextSingle() < 0.4f) rest = Math.Max(rest, SpinWeb() + 0.6f);
+        else if (Kind.Silk && rest > 1.6f && rnd.NextSingle() < 0.4f) rest = Math.Max(rest, SpinWeb() + 0.6f);
+        if (Kind.Smart) rest = SmartArrive(rest);
         stateTimer = rest;
     }
 
     void SetTarget(Anchor a)
     {
-        float m = Margin();
         targetAnchor = a;
-        TargetX = Clamp(a.R.MidX, m, w.Width - m);
-        TargetY = Clamp(a.R.MidY, m, w.Height - m);
+        SetTargetPoint(a.R.MidX, a.R.MidY);
+    }
+
+    void SetTargetPoint(float x, float y)
+    {
+        TargetX = x;
+        TargetY = y;
+        w.ClampInto(ref TargetX, ref TargetY, Margin());
     }
 
     void PickTarget()
     {
-        int W = w.Width, H = w.Height;
         float m = Margin() * 1.4f;
         var list = w.Anchors;
         targetAnchor = null;
         stateTimer = 12f;
 
-        if (Kind.V2 && w.Ime is SKRect ime && (keyHop || rnd.NextSingle() < 0.85f))
+        if (Kind.KeyHop && w.Ime is SKRect ime && (keyHop || rnd.NextSingle() < 0.85f))
         {
             var a = PickIn(list, ime, keyHop ? 25 * dp : 60 * dp, keyHop ? 200 * dp : 420 * dp);
             if (a != null)
@@ -361,11 +389,12 @@ public sealed class Spider
         foreach (var a in list)
         {
             float cx = a.R.MidX, cy = a.R.MidY;
-            if (cx < m || cx > W - m || cy < m || cy > H - m) continue;
+            if (!w.Inside(cx, cy, m)) continue;
             float d = Dist(X, Y, cx, cy);
             if (d < minD || d > maxD) continue;
             float weight = Math.Max(0.15f, 1f + 0.8f * ((cx - X) * fx0 + (cy - Y) * fy0) / d);
             if (Crowded(cx, cy, 130 * dp)) weight *= 0.03f;
+            if (Kind.Smart) weight *= SmartWeight(a);
             total += weight;
             if (rnd.NextSingle() * total < weight) best = a;
         }
@@ -378,10 +407,9 @@ public sealed class Spider
                 float d = 120 * dp + rnd.NextSingle() * 300 * dp;
                 TargetX = X + MathF.Cos(ang) * d;
                 TargetY = Y + MathF.Sin(ang) * d;
-                if (TargetX > m && TargetX < W - m && TargetY > m && TargetY < H - m) break;
+                if (w.Inside(TargetX, TargetY, m)) break;
             }
-            TargetX = Clamp(TargetX, m, W - m);
-            TargetY = Clamp(TargetY, m, H - m);
+            w.ClampInto(ref TargetX, ref TargetY, m);
         }
         lastTrip = Dist(X, Y, TargetX, TargetY);
     }
@@ -426,7 +454,7 @@ public sealed class Spider
         {
             if (!a.Fav) continue;
             float cx = a.R.MidX, cy = a.R.MidY;
-            if (cx < m || cx > w.Width - m || cy < m || cy > w.Height - m) continue;
+            if (!w.Inside(cx, cy, m)) continue;
             if (Dist(cx, cy, X, Y) < 40 * dp) continue;
             if (recent && Dist(cx, cy, lastFavX, lastFavY) < 30 * dp) continue;
             if (Crowded(cx, cy, 120 * dp)) continue;
@@ -439,36 +467,15 @@ public sealed class Spider
     // ------------------------------------------------------------ Ereignisse
     public void OnTap(float tx, float ty)
     {
-        if (State == Rappel) return;
+        if (State is Rappel or Leap) return;
+        if (Kind.Smart && SmartTap(tx, ty)) return;
         float d = Dist(tx, ty, X, Y);
         if (State == Sleep)
         {
             if (d > 220 * dp) return;
             Wake();
         }
-        float m = Margin();
-        if (d < 170 * dp)
-        {
-            float dx = X - tx, dy = Y - ty;
-            float len = MathF.Sqrt(dx * dx + dy * dy);
-            if (len < 1)
-            {
-                double a = rnd.NextDouble() * Math.PI * 2;
-                dx = (float)Math.Cos(a);
-                dy = (float)Math.Sin(a);
-                len = 1;
-            }
-            float fd = (230 + rnd.NextSingle() * 120) * dp;
-            TargetX = Clamp(X + dx / len * fd, m, w.Width - m);
-            TargetY = Clamp(Y + dy / len * fd, m, w.Height - m);
-            targetAnchor = null;
-            var snap = NearestAnchor(TargetX, TargetY, 90 * dp);
-            if (snap != null) SetTarget(snap);
-            startle = 1.4f;
-            danceTimer = 0;
-            BeginTravelTo(5f);
-            if (fx != null) GlitchJump(0.5f);
-        }
+        if (d < 170 * dp) Flee(tx, ty);
         else if (d < 600 * dp && rnd.NextSingle() < 0.45f)
         {
             var snap = NearestAnchor(tx, ty, 60 * dp);
@@ -476,11 +483,32 @@ public sealed class Spider
             else
             {
                 targetAnchor = null;
-                TargetX = Clamp(tx, m, w.Width - m);
-                TargetY = Clamp(ty, m, w.Height - m);
+                SetTargetPoint(tx, ty);
             }
             BeginTravelTo(8f);
         }
+    }
+
+    void Flee(float fromX, float fromY)
+    {
+        float dx = X - fromX, dy = Y - fromY;
+        float len = MathF.Sqrt(dx * dx + dy * dy);
+        if (len < 1)
+        {
+            double a = rnd.NextDouble() * Math.PI * 2;
+            dx = (float)Math.Cos(a);
+            dy = (float)Math.Sin(a);
+            len = 1;
+        }
+        float fd = (230 + rnd.NextSingle() * 120) * dp;
+        targetAnchor = null;
+        SetTargetPoint(X + dx / len * fd, Y + dy / len * fd);
+        var snap = NearestAnchor(TargetX, TargetY, 90 * dp);
+        if (snap != null) SetTarget(snap);
+        startle = 1.4f;
+        danceTimer = 0;
+        BeginTravelTo(5f);
+        if (skin) GlitchJump(0.5f);
     }
 
     void BeginTravelTo(float timeout)
@@ -491,17 +519,23 @@ public sealed class Spider
         burstTimer = 0.6f;
         stateTimer = timeout;
         lastTrip = Dist(X, Y, TargetX, TargetY);
+        if (Kind.Smart) ClearPath();
     }
 
     public void OnScroll()
     {
-        if (!Kind.V2 || State == Sleep || State == Rappel || rappelCooldown > 0) return;
+        if (!Kind.Rappel || State is Sleep or Rappel or Leap or Dead || rappelCooldown > 0) return;
         if (rnd.NextSingle() < 0.5f) StartRappel();
     }
 
     public void OnTyping()
     {
-        if (!Kind.V2 || State == Sleep || State == Rappel || w.Ime == null) return;
+        if (Kind.Smart)
+        {
+            SmartTyping();
+            return;
+        }
+        if (!Kind.KeyHop || State is Sleep or Rappel || w.Ime == null) return;
         keyHop = true;
         keyHopTimer = 3f;
         if (State == Rest && hopCooldown <= 0)
@@ -514,21 +548,11 @@ public sealed class Spider
 
     public void OnNotification()
     {
-        if (!Kind.V2 || State == Rappel) return;
-        if (State == Sleep) Wake();
+        if (!Kind.V2 || State is Rappel or Leap) return;
+        if (State is Sleep or Dead) Wake();
         float m = Margin();
-        if (w.Status is SKRect st)
-        {
-            TargetX = st.Left + rnd.NextSingle() * st.Width;
-            TargetY = st.MidY;
-        }
-        else
-        {
-            TargetX = m + rnd.NextSingle() * (w.Width - 2 * m);
-            TargetY = m;
-        }
-        TargetX = Clamp(TargetX, m, w.Width - m);
-        TargetY = Clamp(TargetY, m, w.Height - m);
+        if (w.Status is SKRect st) SetTargetPoint(st.Left + rnd.NextSingle() * st.Width, st.MidY);
+        else SetTargetPoint(m + rnd.NextSingle() * (w.Width - 2 * m), m);
         targetAnchor = null;
         goingToNotify = true;
         danceTimer = 0;
@@ -551,7 +575,6 @@ public sealed class Spider
         return best;
     }
 
-    /// <summary>Nach einem neuen Scan: Füße, deren Wort verschwunden ist, rutschen ab.</summary>
     public void RevalidateGrips(List<Anchor> list)
     {
         float tol = 4 * w.Density;
@@ -570,12 +593,33 @@ public sealed class Spider
         }
     }
 
+    /// <summary>Die Fläche unter ihr hat sich verschoben (z.B. Fenster gezogen): mitfahren.</summary>
+    public void Shift(float dx, float dy)
+    {
+        X += dx;
+        Y += dy;
+        TargetX += dx;
+        TargetY += dy;
+        foreach (var l in Legs)
+        {
+            l.FootX += dx;
+            l.FootY += dy;
+            l.FromX += dx;
+            l.FromY += dy;
+            l.ToX += dx;
+            l.ToY += dy;
+        }
+        if (Kind.Smart) ShiftPath(dx, dy);
+        foreach (var l in Legs) Solve(l);
+    }
+
     // ------------------------------------------------------------ Bewegung
     float Boost()
     {
         if (startle > 0) return 2.4f;
         if (goingToNotify) return 1.5f;
         if (keyHop) return 1.3f;
+        if (Kind.Smart) return SmartBoost();
         return 1f;
     }
 
@@ -610,7 +654,8 @@ public sealed class Spider
         float minGap = 95 * dp;
         foreach (var o in w.Spiders)
         {
-            if (o == this || o.State == Rappel) continue;
+            if (o == this || o.State is Rappel or Leap) continue;
+            if (Kind.Smart && SmartIgnoreGap(o)) continue;
             float ox = X - o.X, oy = Y - o.Y;
             float od = MathF.Sqrt(ox * ox + oy * oy);
             if (od > 0.001f && od < minGap)
@@ -625,8 +670,7 @@ public sealed class Spider
         Vy += (dvy * brake - Vy) * k;
         X += Vx * dt;
         Y += Vy * dt;
-        X = Clamp(X, Margin(), w.Width - Margin());
-        Y = Clamp(Y, Margin(), w.Height - Margin());
+        w.ClampInto(ref X, ref Y, Margin());
         Heading = Wrap(Heading);
     }
 
@@ -850,7 +894,8 @@ public sealed class Spider
     void StartRappel()
     {
         Spinneret(p1);
-        float space = w.Height - Margin() - p1[1] - 30 * dp;
+        var area = w.AreaAt(X, Y);
+        float space = area.Bottom - Margin() - p1[1] - 30 * dp;
         float len = Math.Min(space, (150 + rnd.NextSingle() * 170) * dp);
         if (len < 70 * dp) return;
         FinishDragline();
@@ -894,21 +939,12 @@ public sealed class Spider
         float rx = ropeX + sx, ry = ropeY + ext;
         X = rx + fx0 * RearDp * dp;
         Y = ry + fy0 * RearDp * dp;
-        float k = 1f - MathF.Exp(-16f * dt);
-        foreach (var l in Legs)
-        {
-            float along = l.RestAlong * 0.5f + MathF.Sin(time * 11 + l.Index * 1.7f + l.Side) * 5 * dp;
-            float side = l.RestSide * 0.55f + MathF.Cos(time * 9 + l.Index) * 4 * dp;
-            ToWorld(along, side, p1);
-            l.FootX += (p1[0] - l.FootX) * k;
-            l.FootY += (p1[1] - l.FootY) * k;
-            l.Lift = 0.6f;
-        }
+        FlailLegs(dt);
         float end = climbStart + ropeMax * 0.5f / (110 * dp) + 0.6f;
         if (rappelT > end)
         {
             Spinneret(p1);
-            w.AddSilk(ropeX, ropeY, p1[0], p1[1], 0, 0, 18f);
+            if (Kind.Silk) w.AddSilk(ropeX, ropeY, p1[0], p1[1], 0, 0, 18f);
             State = Rest;
             stateTimer = 0.8f + rnd.NextSingle();
             foreach (var l in Legs)
@@ -919,7 +955,24 @@ public sealed class Spider
         }
     }
 
-    // ------------------------------------------------------------ V2: Schlafen
+    /// <summary>Beine angezogen in der Luft zappeln lassen (Abseilen, Sprung).</summary>
+    void FlailLegs(float dt, float tuck = 0.5f)
+    {
+        float k = 1f - MathF.Exp(-16f * dt);
+        foreach (var l in Legs)
+        {
+            float along = l.RestAlong * tuck + MathF.Sin(time * 11 + l.Index * 1.7f + l.Side) * 5 * dp;
+            float side = l.RestSide * (tuck + 0.05f) + MathF.Cos(time * 9 + l.Index) * 4 * dp;
+            ToWorld(along, side, p1);
+            l.FootX += (p1[0] - l.FootX) * k;
+            l.FootY += (p1[1] - l.FootY) * k;
+            l.Lift = 0.6f;
+            l.Stepping = false;
+            l.Grip = null;
+        }
+    }
+
+    // ------------------------------------------------------------ Schlafen
     void EnterSleep()
     {
         FinishDragline();
@@ -927,6 +980,12 @@ public sealed class Spider
         curl = 0;
         Vx = Vy = 0;
         sleptAt = w.LastUserActivity;
+        BeginCurl();
+        if (Kind.Smart) Think_("sleep");
+    }
+
+    void BeginCurl()
+    {
         foreach (var l in Legs)
         {
             l.Stepping = false;
@@ -938,26 +997,37 @@ public sealed class Spider
         }
     }
 
-    void DoSleep(float dt)
+    void CurlLegs(float dt, float amount)
     {
         curl = Math.Min(1f, curl + dt / 1.1f);
         float e = Smooth(curl);
         foreach (var l in Legs)
         {
-            ToWorld(l.RestAlong * 0.45f, l.RestSide * 0.5f, p1);
+            ToWorld(l.RestAlong * amount, l.RestSide * (amount + 0.05f), p1);
             l.FootX = l.FromX + (p1[0] - l.FromX) * e;
             l.FootY = l.FromY + (p1[1] - l.FromY) * e;
         }
-        if (w.LastUserActivity != sleptAt) Wake();
+    }
+
+    void DoSleep(float dt)
+    {
+        CurlLegs(dt, 0.45f);
+        if (Kind.Smart)
+        {
+            if (SmartShouldWake()) Wake();
+        }
+        else if (w.LastUserActivity != sleptAt) Wake();
     }
 
     void Wake()
     {
-        if (State != Sleep) return;
+        if (State is not (Sleep or Dead)) return;
+        bool wasSleep = State == Sleep;
         State = Rest;
         stateTimer = 0.8f + rnd.NextSingle() * 0.8f;
         Heading += (rnd.NextSingle() - 0.5f) * 0.5f;
         foreach (var l in Legs) l.Lost = true;
+        if (Kind.Smart && wasSleep) Think_("wake");
     }
 
     // ------------------------------------------------------------ Shade / Glitch
@@ -979,14 +1049,13 @@ public sealed class Spider
         lightMix += Clamp(t - lightMix, -dt * 2.5f, dt * 2.5f);
     }
 
-    /// <summary>Für die Vorschau: Farbe direkt setzen (0 = schwarz, 1 = weiß).</summary>
     public void SetLightMix(float m)
     {
         lightMix = m;
         wantLight = m > 0.5f;
     }
 
-    public bool Glitching() => fx != null && fx.Active;
+    public bool Glitching() => skin && fx != null && fx.Active;
 
     void UpdateGlitch(float dt)
     {
@@ -1002,9 +1071,9 @@ public sealed class Spider
         }
     }
 
-    /// <summary>Teleportiert einen Teil der Strecke zum Ziel, mit großem Glitch.</summary>
     void GlitchJump(float frac)
     {
+        if (fx == null) return;
         float dx = (TargetX - X) * frac, dy = (TargetY - Y) * frac;
         float len = MathF.Sqrt(dx * dx + dy * dy), max = 110 * dp;
         if (len > max)
@@ -1012,19 +1081,15 @@ public sealed class Spider
             dx *= max / len;
             dy *= max / len;
         }
-        float nx = Clamp(X + dx, Margin(), w.Width - Margin()), ny = Clamp(Y + dy, Margin(), w.Height - Margin());
+        float nx = X + dx, ny = Y + dy;
+        w.ClampInto(ref nx, ref ny, Margin());
         dx = nx - X;
         dy = ny - Y;
-        X = nx;
-        Y = ny;
+        Shift(dx, dy);
+        TargetX -= dx;
+        TargetY -= dy;
         foreach (var l in Legs)
         {
-            l.FootX += dx;
-            l.FootY += dy;
-            l.FromX += dx;
-            l.FromY += dy;
-            l.ToX += dx;
-            l.ToY += dy;
             l.Grip = null;
             l.PendingGrip = null;
             l.Lost = true;
@@ -1123,7 +1188,7 @@ public sealed class Spider
     {
         var ink = Kind.Adaptive ? Lerp(Ink, Light, lightMix) : Ink;
 
-        if (w.Hud && State != Sleep && State != Rappel) DrawHud(c);
+        if (w.Hud && State is not (Sleep or Rappel or Leap or Dead)) DrawHud(c);
         if (dragging)
         {
             Spinneret(p1);
@@ -1135,25 +1200,39 @@ public sealed class Spider
             c.DrawLine(ropeX, ropeY, p1[0], p1[1], silk);
         }
 
-        DrawShadow(c, State == Rappel ? 3.2f : 1f);
+        float hover = State == Rappel ? 3.2f : 1f;
+        float lift = Kind.Smart ? SmartLift() : 0;
+        hover += lift * 4f;
+        DrawShadow(c, hover);
 
+        c.Save();
+        if (lift > 0)
+        {
+            // im Sprung: etwas größer = näher an dir
+            float s = 1f + lift * 0.18f;
+            c.Translate(X, Y);
+            c.Scale(s, s);
+            c.Translate(-X, -Y);
+        }
         if (Glitching())
         {
             fx.Draw(c, fc => DrawMain(fc, ink), X, Y, 140 * dp, dp);
         }
         else
         {
-            if (Kind.Glitch)
+            if (skin)
             {
                 DrawFigure(c, new SKColor(0x9900E5FF), -1.6f * dp, 0);
                 DrawFigure(c, new SKColor(0x99FF2D95), 1.6f * dp, 0);
             }
             DrawMain(c, ink);
         }
+        c.Restore();
 
         if (State == Sleep) DrawZzz(c);
         if (notifyTimer > 0) DrawPing(c);
         if (w.ShowLabel) DrawLabel(c);
+        if (Kind.Smart) SmartDraw(c);
     }
 
     void DrawShadow(SKCanvas c, float hover)
@@ -1201,7 +1280,7 @@ public sealed class Spider
         femur.Color = ink;
         tibia.Color = ink;
         fill.Color = ink;
-        fill.Shader = Kind.Glitch ? noiseShader : null;
+        fill.Shader = skin ? noiseShader : null;
         footStroke.Color = ink;
         footFill.Color = Kind.Adaptive ? Lerp(SKColors.White, Ink, lightMix) : SKColors.White;
 
@@ -1222,7 +1301,17 @@ public sealed class Spider
         }
         DrawBody(c, fill);
         fill.Shader = null;
-        c.DrawCircle(-6 * dp, 3 * dp, 2.8f * dp, joint);
+        if (State == Dead)
+        {
+            // Augen als X
+            using var xp = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 1.4f * dp, Color = Pink };
+            foreach (float s in new[] { -3.5f, 3.5f })
+            {
+                c.DrawLine(14 * dp, (s - 1.8f) * dp, 17.6f * dp, (s + 1.8f) * dp, xp);
+                c.DrawLine(14 * dp, (s + 1.8f) * dp, 17.6f * dp, (s - 1.8f) * dp, xp);
+            }
+        }
+        else c.DrawCircle(-6 * dp, 3 * dp, 2.8f * dp, joint);
         c.Restore();
 
         float jr = 3.1f * dp;
@@ -1240,13 +1329,13 @@ public sealed class Spider
 
     void DrawJoint(SKCanvas c, float jx, float jy, float rad)
     {
-        if (Kind.Glitch) c.DrawRect(new SKRect(jx - rad, jy - rad, jx + rad, jy + rad), joint);
+        if (skin) c.DrawRect(new SKRect(jx - rad, jy - rad, jx + rad, jy + rad), joint);
         else c.DrawCircle(jx, jy, rad, joint);
     }
 
     void DrawBody(SKCanvas c, SKPaint p)
     {
-        float rad = Kind.Glitch ? 0 : 2.5f * dp;
+        float rad = skin ? 0 : 2.5f * dp;
         c.DrawRoundRect(new SKRect(-12 * dp, -12 * dp, 14 * dp, 12 * dp), rad, rad, p);
         c.DrawRoundRect(new SKRect(13 * dp, -7 * dp, 19 * dp, 7 * dp), rad, rad, p);
         c.DrawRoundRect(new SKRect(-RearDp * dp, -5 * dp, -11 * dp, 5 * dp), rad, rad, p);
@@ -1297,8 +1386,10 @@ public sealed class Spider
     {
         string l1 = Kind.Label;
         string l2;
+        string smart = Kind.Smart ? SmartLabel() : null;
         if (State == Sleep) l2 = "zzz";
         else if (State == Rappel) l2 = "↓ " + MathF.Round(ext) + " px";
+        else if (smart != null) l2 = smart;
         else if (notifyTimer > 0) l2 = "PING!";
         else if (favTimer > 0 && favWord != null) l2 = "♥ " + favWord.ToUpperInvariant();
         else if (keyHop) l2 = "tap tap";
@@ -1313,9 +1404,10 @@ public sealed class Spider
         float lh = labelFont.Size * 1.15f;
         float tw = Math.Max(Fonts.Measure(l1, labelFont), Fonts.Measure(l2, labelFont)) + pad * 2;
         float h = lh * 2 + pad * 1.4f;
+        var area = w.AreaAt(X, Y);
         float lx = X + 30 * dp, ly = Y - 12 * dp - h / 2;
-        if (lx + tw > w.Width - 4 * w.Density) lx = X - 30 * dp - tw;
-        ly = Clamp(ly, 4 * w.Density, w.Height - h - 4 * w.Density);
+        if (lx + tw > area.Right - 4 * w.Density) lx = X - 30 * dp - tw;
+        ly = Clamp(ly, area.Top + 4 * w.Density, area.Bottom - h - 4 * w.Density);
         if (gr != null)
         {
             lx += (gr.NextSingle() - 0.5f) * 14 * dp;

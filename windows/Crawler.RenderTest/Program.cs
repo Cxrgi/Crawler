@@ -1,67 +1,11 @@
 using Crawler.Core;
 using SkiaSharp;
 
-// Rendert die Spinnen auf einen künstlichen Desktop (nur zur optischen Kontrolle).
+// Testbilder unter Linux: Bildanalyse ("Sehen"), alle Spinnen, V3-Verhalten, Glitch-Skin, zwei Monitore.
 var outDir = args.Length > 0 ? args[0] : "frames";
 Directory.CreateDirectory(outDir);
 const int W = 1920, H = 1080;
 long fakeNow = 1_000_000;
-
-List<Anchor> Desktop(SKRect? typing)
-{
-    var list = new List<Anchor>();
-    var r = new Random(3);
-    // Desktop-Icons links
-    for (int col = 0; col < 2; col++)
-        for (int row = 0; row < 7; row++)
-            list.Add(new Anchor(new SKRect(20 + col * 100, 20 + row * 110, 100 + col * 100, 110 + row * 110), Anchor.Item));
-    // Taskleiste
-    for (int i = 0; i < 12; i++)
-        list.Add(new Anchor(new SKRect(700 + i * 48, H - 44, 740 + i * 48, H - 4), Anchor.Item));
-    // Fenster mit Text
-    int words = 0;
-    for (int line = 0; line < 18; line++)
-    {
-        float y = 260 + line * 34, x = 640;
-        while (x < 1700)
-        {
-            float ww = 30 + r.Next(110);
-            if (x + ww > 1720) break;
-            var a = new Anchor(new SKRect(x, y, x + ww, y + 20), Anchor.Word);
-            if (words++ == 61) { a.Fav = true; a.Text = "Spinne"; }
-            list.Add(a);
-            x += ww + 12;
-        }
-    }
-    // Buttons in der Titelleiste
-    for (int i = 0; i < 3; i++) list.Add(new Anchor(new SKRect(1600 + i * 46, 180, 1640 + i * 46, 210), Anchor.Item));
-    return list;
-}
-
-void Background(SKCanvas c, List<Anchor> anchors, bool dark = false)
-{
-    c.Clear(new SKColor(0xFF3A6EA5));
-    using var p = new SKPaint { IsAntialias = true };
-    p.Color = dark ? new SKColor(0xFF1E1E22) : SKColors.White;
-    c.DrawRect(new SKRect(600, 170, 1760, 900), p);
-    p.Color = dark ? new SKColor(0xFF2B2B30) : new SKColor(0xFFEDEDED);
-    c.DrawRect(new SKRect(600, 170, 1760, 220), p);
-    p.Color = new SKColor(0xFF202020);
-    c.DrawRect(new SKRect(0, H - 48, W, H), p);
-    foreach (var a in anchors)
-    {
-        if (a.Kind == Anchor.Item)
-        {
-            p.Color = SKColor.FromHsv((a.R.Left * 7 + a.R.Top) % 360, 45, 95);
-            c.DrawRoundRect(SKRect.Inflate(a.R, -10, -10), 8, 8, p);
-        }
-        else
-        {
-            p.Color = a.Fav ? new SKColor(0xFFFF9DB5) : (dark ? new SKColor(0xFF6A6A70) : new SKColor(0xFFB8B8B8));
-            c.DrawRect(new SKRect(a.R.Left, a.R.Top + 4, a.R.Right, a.R.Bottom - 4), p);
-        }
-    }
-}
 
 void Save(SKBitmap bmp, string name)
 {
@@ -70,14 +14,86 @@ void Save(SKBitmap bmp, string name)
     File.WriteAllBytes(Path.Combine(outDir, name + ".png"), data.ToArray());
 }
 
-Scene NewScene(params int[] ids)
+// ------------------------------------------------------------ künstlicher Desktop mit echter Schrift
+SKBitmap Desktop(int w, int h, bool dark, int seed)
+{
+    var bmp = new SKBitmap(w, h, SKColorType.Bgra8888, SKAlphaType.Premul);
+    using var c = new SKCanvas(bmp);
+    var r = new Random(seed);
+    c.Clear(new SKColor(0xFF2F5D8A));
+    using var p = new SKPaint { IsAntialias = true };
+    using var font = new SKFont(Fonts.Sans, 15);
+    using var small = new SKFont(Fonts.Sans, 12);
+    // Desktop-Icons mit Beschriftung
+    string[] names = { "Papierkorb", "Chrome", "Steam", "Discord", "Spotify", "Dokumente", "Spiele" };
+    for (int i = 0; i < names.Length; i++)
+    {
+        float x = 24, y = 20 + i * 100;
+        p.Color = SKColor.FromHsv(i * 47 % 360, 60, 90);
+        c.DrawRoundRect(new SKRect(x + 14, y, x + 62, y + 48), 8, 8, p);
+        p.Color = SKColors.White;
+        float tw = small.MeasureText(names[i]);
+        c.DrawText(names[i], x + 38 - tw / 2, y + 66, small, p);
+    }
+    // Fenster
+    var win = new SKRect(w * 0.3f, h * 0.12f, w * 0.92f, h * 0.86f);
+    p.Color = dark ? new SKColor(0xFF1E1F22) : SKColors.White;
+    c.DrawRect(win, p);
+    p.Color = dark ? new SKColor(0xFF2B2D31) : new SKColor(0xFFEDEDED);
+    c.DrawRect(new SKRect(win.Left, win.Top, win.Right, win.Top + 36), p);
+    p.Color = dark ? SKColors.White : SKColors.Black;
+    c.DrawText("Spinnen im Alltag – Wikipedia", win.Left + 14, win.Top + 24, font, p);
+    string text = "Die Spinnen sind eine Ordnung der Spinnentiere mit über 50.000 beschriebenen Arten. "
+        + "Sie haben acht Beine und spinnen Fäden aus Seide. Error beim Laden? Kein Problem, lol. "
+        + "Viele Arten bauen Netze, andere jagen frei am Boden oder lauern in Verstecken auf Beute. "
+        + "Pizza gibt es heute nicht. Der Crawler läuft über Wörter, Icons und Buttons und hält sich fest. ";
+    float tx = win.Left + 24, ty = win.Top + 70, lineH = 24;
+    foreach (var word in (text + text + text).Split(' '))
+    {
+        float ww = font.MeasureText(word + " ");
+        if (tx + ww > win.Right - 24) { tx = win.Left + 24; ty += lineH; }
+        if (ty > win.Bottom - 120) break;
+        c.DrawText(word, tx, ty, font, p);
+        tx += ww;
+    }
+    // Buttons
+    for (int i = 0; i < 3; i++)
+    {
+        var b = new SKRect(win.Left + 24 + i * 140, win.Bottom - 70, win.Left + 144 + i * 140, win.Bottom - 34);
+        p.Color = new SKColor(0xFF1F6FEB);
+        c.DrawRoundRect(b, 6, 6, p);
+        p.Color = SKColors.White;
+        c.DrawText(new[] { "Speichern", "Abbrechen", "Hilfe" }[i], b.Left + 18, b.Top + 24, font, p);
+    }
+    // Taskleiste
+    p.Color = new SKColor(0xFF202020);
+    c.DrawRect(new SKRect(0, h - 48, w, h), p);
+    for (int i = 0; i < 9; i++)
+    {
+        p.Color = SKColor.FromHsv(i * 37 % 360, 50, 95);
+        c.DrawRoundRect(new SKRect(w / 2f - 230 + i * 52, h - 40, w / 2f - 198 + i * 52, h - 8), 6, 6, p);
+    }
+    p.Color = SKColors.White;
+    c.DrawText("14:32", w - 70, h - 18, small, p);
+    return bmp;
+}
+
+List<Anchor> See(SKBitmap desktop, float ox, float oy, Vision v)
+{
+    var t0 = DateTime.Now;
+    var res = v.Analyze(desktop.Bytes, desktop.Width, desktop.Height, desktop.RowBytes, ox, oy, 1f);
+    Console.WriteLine($"Analyse {desktop.Width}x{desktop.Height}: {(DateTime.Now - t0).TotalMilliseconds:0} ms, {res.Anchors.Count} Halte-Punkte " +
+                      $"({res.Anchors.Count(a => a.Kind == Anchor.Word)} Wörter)");
+    return res.Anchors;
+}
+
+Scene NewScene(int[] ids, int v3 = 1, bool glitch = false, bool thoughts = true)
 {
     var s = new Scene(1.0f);
     s.World.Clock = () => fakeNow;
     s.World.LastUserActivity = fakeNow;
-    s.SetActive(ids);
-    s.SetSize(W, H);
-    s.SetLook(80, 100, true, true);
+    s.SetLook(100, 100, true, true, glitch, thoughts);
+    s.SetActive(ids, v3);
     return s;
 }
 
@@ -86,114 +102,162 @@ void Run(Scene s, float sec, Action<int> each = null)
     for (int i = 0; i < sec * 60; i++)
     {
         fakeNow += 16;
+        s.World.LastUserActivity = fakeNow;
         s.Step(1f / 60);
         each?.Invoke(i);
     }
 }
 
-using var bmp = new SKBitmap(W, H, SKColorType.Bgra8888, SKAlphaType.Premul);
-using var canvas = new SKCanvas(bmp);
+void Frame(SKBitmap bg, Scene s, string name)
+{
+    using var bmp = bg.Copy();
+    using var c = new SKCanvas(bmp);
+    s.DrawContent(c);
+    Save(bmp, name);
+}
 
-// 1) alle Spinnen
+// 1) Sehen
+using var desk = Desktop(W, H, false, 1);
+var vision = new Vision();
+var anchors = See(desk, 0, 0, vision);
+using (var dbg = desk.Copy())
+using (var c = new SKCanvas(dbg))
+using (var p = new SKPaint { Style = SKPaintStyle.Stroke, StrokeWidth = 1.5f })
 {
-    var anchors = Desktop(null);
-    var s = NewScene(1, 2, 3, 4);
-    s.SetAnchors(anchors, null, new SKRect(W - 380, H - 200, W - 20, H - 60), 0, 0);
-    int n = 0;
-    Run(s, 30, i =>
+    foreach (var a in anchors)
     {
-        s.World.LastUserActivity = fakeNow;
-        if (i % 150 == 0)
+        p.Color = a.Kind == Anchor.Word ? new SKColor(0xFFFF2D95) : new SKColor(0xFF00E5FF);
+        c.DrawRect(a.R, p);
+    }
+    Save(dbg, "vision");
+}
+
+// 2) V3 mit Gedanken und Maus
+{
+    var s = NewScene(new[] { 5 }, 2);
+    s.SetSize(W, H);
+    s.SetAnchors(anchors, null, new SKRect(W - 380, H - 200, W - 20, H - 60));
+    s.SetAppInfo("chrome", 42, 0);
+    var a = s.World.Spiders[0];
+    var b = s.World.Spiders[1];
+    a.Place(900, 500, 0);
+    b.Place(1300, 600, 0);
+    Run(s, 3);
+    Frame(desk, s, "v3_hello");
+    s.SetAppInfo("chrome", 42, 30, "Spinnen im Alltag – Wikipedia – Google Chrome");
+    s.SetWords(new List<SeenWord> { new(new SKRect(a.X + 10, a.Y, a.X + 60, a.Y + 20), "Spinnentiere"), new(new SKRect(a.X - 80, a.Y + 30, a.X - 20, a.Y + 50), "Seide") });
+    Console.WriteLine("---- Steckbrief für die KI ----\n" + AiContext.Build(a, "caught", null, s.World) + "\n------");
+    var asked = new List<string>();
+    int lastSeq = 0;
+    s.World.AiRequest = (sp, seq, text) => { asked.Add(text); lastSeq = seq; return true; };
+    s.World.Thoughts = true;
+    Run(s, 7);
+    a.OnTap(a.X, a.Y); // tot stellen → Gedanke anfragen
+    Console.WriteLine($"KI-Anfragen nach Klick: {asked.Count}" + (asked.Count > 0 ? "\n" + asked[^1].Split('\n')[0] : ""));
+    a.AiThought(lastSeq, "Ich bin tot. Wirklich. Geh weiter.");
+    Run(s, 0.5f);
+    Frame(desk, s, "v3_ai_bubble");
+    s.World.AiRequest = null;
+    // Wörter in der Nähe (wie von der Texterkennung)
+    s.SetWords(new List<SeenWord> { new(new SKRect(950, 480, 1000, 500), "Error"), new(new SKRect(1330, 560, 1360, 580), "lol") });
+    Run(s, 1.2f);
+    Frame(desk, s, "v3_words");
+    // Hunger → jagt den Mauszeiger
+    a.Hunger = 90;
+    Run(s, 6, i =>
+    {
+        float t = i / 60f;
+        s.SetCursor(true, 1100 + MathF.Sin(t) * 200, 400 + MathF.Cos(t * 0.7f) * 120, 30, 10);
+    });
+    Frame(desk, s, "v3_hunt");
+    // streicheln
+    a.Hunger = 10;
+    Run(s, 4, _ => s.SetCursor(true, a.X, a.Y, 0, 0));
+    Frame(desk, s, "v3_pet");
+    // direkt anklicken → tot stellen
+    s.OnTap(a.X, a.Y);
+    Run(s, 1.5f, _ => s.SetCursor(true, 200, 900, 0, 0));
+    Frame(desk, s, "v3_dead");
+    // Video
+    s.SetMotion(new SKRect(1100, 250, 1600, 550), 0.9f);
+    fakeNow += 4000;
+    a.Curiosity = 90;
+    Run(s, 12);
+    Frame(desk, s, "v3_watch");
+    s.SetMotion(null, 0);
+    // müde → nach Hause und schlafen
+    a.Energy = 10;
+    Run(s, 14);
+    Frame(desk, s, "v3_home");
+    // Wege mit Sprüngen: Ziel hinter großer leerer Fläche
+    b.Place(1300, 300, 0);
+    var sp = new List<Anchor>(anchors) { new(new SKRect(200, 950, 260, 990), Anchor.Item) };
+    s.SetAnchors(sp, null, null);
+    int n = 0;
+    Run(s, 20, i => { if (b.State == Spider.Leap && n < 3 && i % 6 == 0) Frame(desk, s, $"v3_leap_{n++}"); });
+}
+
+// 3) alle Spinnen + Glitch-Skin
+{
+    var s = NewScene(new[] { 1, 2, 3, 5 }, 1, glitch: true);
+    s.SetSize(W, H);
+    s.SetAnchors(anchors, null, null);
+    int n = 0;
+    Run(s, 20, i => { if (i % 200 == 0) Frame(desk, s, $"skin_{n++:00}"); });
+}
+
+// 4) zwei Monitore (rechts kleiner und tiefer)
+{
+    const int W2 = 1280, H2 = 1024;
+    using var desk2 = Desktop(W2, H2, true, 2);
+    var v2 = new Vision();
+    var all = new List<Anchor>(anchors);
+    all.AddRange(See(desk2, W, 200, v2));
+    var s = NewScene(new[] { 1, 5 }, 2);
+    s.SetAreas(new List<SKRect> { new(0, 0, W, H), new(W, 200, W + W2, 200 + H2) }, W + W2, 200 + H2);
+    s.SetAnchors(all, null, null);
+    using var big = new SKBitmap(W + W2, 200 + H2);
+    using (var c = new SKCanvas(big))
+    {
+        c.Clear(SKColors.Black);
+        c.DrawBitmap(desk, 0, 0);
+        c.DrawBitmap(desk2, W, 200);
+    }
+    int n = 0, crossings = 0;
+    var side = s.World.Spiders.Select(sp => sp.X < W).ToArray();
+    Run(s, 120, i =>
+    {
+        if (i % 1200 == 0) Frame(big, s, $"dual_{n++:00}");
+        for (int k = 0; k < side.Length; k++)
         {
-            Background(canvas, anchors);
-            s.DrawContent(canvas);
-            Save(bmp, $"all_{n++:00}");
+            bool now = s.World.Spiders[k].X < W;
+            if (now != side[k]) { crossings++; side[k] = now; }
         }
     });
-}
-// 2) V2 Launen
-{
-    var anchors = Desktop(null);
-    var s = NewScene(2);
-    s.SetAnchors(anchors, null, new SKRect(W - 380, H - 200, W - 20, H - 60), 0, 0);
-    Run(s, 8, _ => s.World.LastUserActivity = fakeNow);
-    var sp = s.World.Spiders[0];
-    sp.Place(1100, 400, 0);
-    for (int i = 0; i < 20 && sp.State != Spider.Rappel; i++) sp.OnScroll();
-    Run(s, 0.8f);
-    Background(canvas, anchors); s.DrawContent(canvas); Save(bmp, "v2_rappel");
-    Run(s, 4f);
-    s.OnNotification();
-    Run(s, 3f);
-    Background(canvas, anchors); s.DrawContent(canvas); Save(bmp, "v2_notify");
-    var typing = new SKRect(900, 400, 1500, 560);
-    s.SetAnchors(anchors, typing, null, 0, 0);
-    Run(s, 3f);
-    for (int i = 0; i < 10; i++) { s.OnTyping(); Run(s, 0.4f, _ => s.World.LastUserActivity = fakeNow); }
-    Background(canvas, anchors); s.DrawContent(canvas); Save(bmp, "v2_typing");
-    s.SetAnchors(anchors, null, null, 0, 0);
-    s.World.LastUserActivity = fakeNow - 120_000;
-    Run(s, 8f);
-    Background(canvas, anchors); s.DrawContent(canvas); Save(bmp, "v2_sleep");
-}
-// 3) Shade auf dunklem Fenster
-{
-    var anchors = Desktop(null);
-    var s = NewScene(3);
-    s.SetAnchors(anchors, null, null, 0, 0);
-    int cell = 16, cols = W / cell, rows = H / cell;
-    var grid = new float[cols * rows];
-    for (int r = 0; r < rows; r++) for (int c = 0; c < cols; c++)
+    Console.WriteLine($"Monitorwechsel in 120 s: {crossings}");
+    // Teil-Neuzeichnen pro Monitor
+    using var l1 = new SKBitmap(W, H);
+    using var l2 = new SKBitmap(W2, H2);
+    using var c1 = new SKCanvas(l1);
+    using var c2 = new SKCanvas(l2);
+    double area = 0;
+    int frames = 0;
+    Run(s, 5, _ =>
     {
-        int x = c * cell, y = r * cell;
-        grid[r * cols + c] = (x >= 600 && x < 1760 && y >= 170 && y < 900) ? 0.1f : 0.45f;
-    }
-    s.World.Spiders[0].Place(1100, 500, 0);
-    int n = 0;
-    Run(s, 20, i =>
-    {
-        s.World.LastUserActivity = fakeNow;
-        if (i % 30 == 0) s.World.SetLuminance(grid, cols, rows, cell);
-        if (i % 200 == 0) { Background(canvas, anchors, true); s.DrawContent(canvas); Save(bmp, $"shade_{n++:00}"); }
+        var d1 = s.Render(c1, new SKRect(0, 0, W, H), 0, frames > 0);
+        var d2 = s.Render(c2, new SKRect(W, 200, W + W2, 200 + H2), 1, frames > 0);
+        area += d1.Width * d1.Height + d2.Width * d2.Height;
+        frames++;
     });
+    Console.WriteLine($"Teilneuzeichnen (2 Monitore): {area / frames / (W * H + W2 * H2) * 100:0.0}% der Fläche pro Bild");
 }
-// 4) Glitch
+
+// 5) Vorschauen
+foreach (var k in SpiderKind.All)
 {
-    var anchors = Desktop(null);
-    var s = NewScene(4);
-    s.SetAnchors(anchors, null, null, 0, 0);
-    var sp = s.World.Spiders[0];
-    int n = 0, act = 0;
-    using var crop = new SKBitmap(600, 600);
-    Run(s, 80, i =>
-    {
-        s.World.LastUserActivity = fakeNow;
-        if (n < 24 && sp.Glitching() && act++ % 4 == 0)
-        {
-            Background(canvas, anchors); s.DrawContent(canvas);
-            int x0 = (int)Math.Clamp(sp.X - 300, 0, W - 600), y0 = (int)Math.Clamp(sp.Y - 300, 0, H - 600);
-            bmp.ExtractSubset(crop, new SKRectI(x0, y0, x0 + 600, y0 + 600));
-            Save(crop, $"glitch_{n++:00}");
-        }
-    });
+    using var p = Scene.Preview(k, 184, 2f);
+    Save(p, $"preview_{k.Id}");
 }
-// 5) Vorschauen + Teilneuzeichnen prüfen
-{
-    for (int i = 0; i < SpiderKind.All.Length; i++)
-    {
-        using var p = Scene.Preview(SpiderKind.All[i], 184, 2f);
-        Save(p, $"preview_{i + 1}");
-    }
-    var s = NewScene(1, 2);
-    s.SetAnchors(Desktop(null), null, null, 0, 0);
-    using var layer = new SKBitmap(W, H, SKColorType.Bgra8888, SKAlphaType.Premul);
-    using var lc = new SKCanvas(layer);
-    lc.Clear(SKColors.Transparent);
-    s.Render(lc, false);
-    double area = 0; int frames = 0;
-    Run(s, 10, i => { var d = s.Render(lc, true); area += d.Width * d.Height; frames++; s.World.LastUserActivity = fakeNow; });
-    Console.WriteLine($"Teilneuzeichnen: im Schnitt {area / frames / (W * H) * 100:0.0}% der Fläche pro Bild");
-    Save(layer, "overlay_layer");
-}
+using (var p = Scene.Preview(SpiderKind.All[0], 184, 2f, glitchSkin: true)) Save(p, "preview_glitch");
 using (var ic = Scene.Preview(SpiderKind.All[0], 256, 2.8f)) Save(ic, "icon_256");
 Console.WriteLine("fertig: " + Path.GetFullPath(outDir));

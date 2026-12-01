@@ -55,8 +55,8 @@ internal sealed class SettingsForm : Form
             Padding = new Padding(S(8), S(4), S(8), S(4)),
         };
         col.Controls.Add(title);
-        col.Controls.Add(Text_("Bildschirm-Spinnen für den Desktop. Sie krabbeln über alles und halten sich "
-            + "dabei an Desktop-Icons, Taskleiste, Buttons und einzelnen Wörtern fest. Klicks gehen einfach "
+        col.Controls.Add(Text_("Bildschirm-Spinnen für den Desktop. Sie krabbeln über alle Monitore und halten "
+            + "sich dabei an Icons, Taskleiste, Buttons und einzelnen Wörtern fest. Klicks gehen einfach "
             + "durch sie hindurch.", 10));
 
         col.Controls.Add(Header("Spinnen"));
@@ -77,6 +77,47 @@ internal sealed class SettingsForm : Form
         col.Controls.Add(Slider("Tempo", settings.Speed, 40, 220, v => settings.Speed = v));
         col.Controls.Add(Check("Schild „CRAWLER/0x“ anzeigen", settings.Label, v => settings.Label = v));
         col.Controls.Add(Check("Gegriffene Wörter/Icons markieren", settings.Hud, v => settings.Hud = v));
+        col.Controls.Add(Check("Glitch-Skin: Pixel-Körper, Extra-Gelenk, Comic-Glitches und Teleport-Sprünge",
+            settings.GlitchSkin, v => settings.GlitchSkin = v));
+
+        col.Controls.Add(Header("V3 Smart"));
+        col.Controls.Add(Check("Gedankenblasen (offline – nichts verlässt den PC)", settings.Thoughts, v => settings.Thoughts = v));
+        col.Controls.Add(Check("KI formuliert die Gedanken (eingebautes Sprachmodell Gemma 3, läuft nur auf diesem PC)",
+            settings.AiThoughts, v => settings.AiThoughts = v));
+        col.Controls.Add(Text_("Die KI bekommt einen kurzen Steckbrief: was gerade passiert, Programm und Fenstertitel, "
+            + "Uhrzeit, ein paar Wörter in der Nähe der Spinne, ihre Laune und Erinnerungen – und schreibt daraus einen "
+            + "Gedanken. Sie rechnet im Hintergrund mit niedriger Priorität (ein paar Sekunden pro Gedanke, ca. 2 GB "
+            + "Arbeitsspeicher) und braucht einen Prozessor mit AVX2. Ist sie aus oder nicht möglich, kommen feste Sprüche.", 9));
+        col.Controls.Add(Text_("Laune der V3 (die erste, wenn mehrere laufen):", 9));
+        var moodBars = new[] { ("Energie", Color.FromArgb(0x1D, 0xB9, 0x54)), ("Hunger", Pink), ("Neugier", Blue), ("Vertrauen", Color.FromArgb(0xF5, 0xA6, 0x23)) }
+            .Select(m => MoodBar(m.Item1, m.Item2)).ToArray();
+        foreach (var (panel, _, _) in moodBars) col.Controls.Add(panel);
+        var moodTick = new System.Windows.Forms.Timer { Interval = 1000 };
+        moodTick.Tick += (_, _) =>
+        {
+            var mood = TrayApp.Instance?.Mood;
+            float[] v = mood is var (e, h, c, t) ? new[] { e, h, c, t } : null;
+            for (int i = 0; i < 4; i++)
+            {
+                moodBars[i].Item2.Value = v == null ? 0 : (int)Math.Clamp(v[i], 0, 100);
+                moodBars[i].Item3.Text = v == null ? "–" : ((int)v[i]).ToString();
+            }
+        };
+        moodTick.Start();
+        FormClosed += (_, _) => moodTick.Dispose();
+        col.Controls.Add(Text_("Energie sinkt beim Laufen und steigt beim Schlafen. Hunger steigt mit der Zeit – "
+            + "dann jagt sie den Mauszeiger. Neugier steigt bei neuen Wörtern, Videos und Fensterwechseln. "
+            + "Vertrauen steigt durchs Streicheln (Zeiger ruhig über ihr) und sinkt durchs Wegscheuchen. "
+            + "Das Gedächtnis (Lieblingsplätze, Schlafplatz, Programmzeiten, Vertrauen) liegt nur in "
+            + "%APPDATA%\\Crawler\\memory.json.", 9));
+        var resetMem = new Button { Text = "Gedächtnis löschen", AutoSize = true, Margin = new Padding(0, S(8), 0, 0) };
+        resetMem.Click += (_, _) =>
+        {
+            if (MessageBox.Show(this, "Lieblingsplätze, Schlafplatz, Programmzeiten und Vertrauen vergessen?", "Crawler",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                TrayApp.Instance?.ResetMemory();
+        };
+        col.Controls.Add(resetMem);
 
         col.Controls.Add(Header("Lieblingswörter (ab V2)"));
         col.Controls.Add(Text_("Steht eins davon auf dem Bildschirm, läuft sie hin und freut sich. Mit Komma "
@@ -104,9 +145,11 @@ internal sealed class SettingsForm : Form
 
         col.Controls.Add(Header("Akku & Programme"));
         col.Controls.Add(Text_("Ruhen die Spinnen, wird fast nichts mehr gezeichnet; schlafende Spinnen lassen "
-            + "auch die Bildschirm-Erkennung ruhen. Bewegung läuft mit höchstens 60 Bildern/s und es wird "
-            + "nur der Bereich um die Spinnen neu gezeichnet. Gesperrter PC → alles pausiert.", 9));
-        col.Controls.Add(Check("Bei Vollbild verstecken (Videos, Spiele, Präsentationen)", settings.FsHide, v => settings.FsHide = v));
+            + "auch das Hinschauen ruhen. Bewegung läuft mit höchstens 60 Bildern/s und es wird nur der "
+            + "Bereich um die Spinnen neu gezeichnet. Ruhiger Bildschirm → seltener hinschauen. Gesperrter PC → "
+            + "alles pausiert.", 9));
+        col.Controls.Add(Check("Monitore mit Vollbild meiden (Spiele, Vollbild-Videos) – die Spinnen wechseln dann auf "
+            + "einen anderen Monitor", settings.FsHide, v => settings.FsHide = v));
         blockBtn = new Button { AutoSize = true, Margin = new Padding(0, S(8), 0, 0), Padding = new Padding(S(6), S(2), S(6), S(2)) };
         blockBtn.Click += (_, _) => PickBlocked();
         col.Controls.Add(blockBtn);
@@ -115,12 +158,16 @@ internal sealed class SettingsForm : Form
         col.Controls.Add(Header("Gut zu wissen"));
         col.Controls.Add(Text_("• Crawler läuft im Infobereich der Taskleiste weiter (Spinnen-Symbol unten rechts, "
             + "evtl. unter dem Pfeil ^). Rechtsklick dort: Spinnen an/aus, Beenden.\n"
-            + "• Wo Wörter und Buttons sind, erfährt Crawler über die Windows-Bedienungshilfe-Schnittstelle "
-            + "(UI Automation). Es werden nur Positionen benutzt; nichts wird gespeichert oder gesendet.\n"
+            + "• Die Spinnen „sehen“: Crawler macht ein paar Mal pro Sekunde ein Bildschirmfoto (ohne die "
+            + "Spinnen) und sucht darin Icons, Buttons und Wörter. In der Nähe der Spinnen liest die in Windows "
+            + "eingebaute Texterkennung echte Wörter. Alles bleibt im Speicher und wird sofort überschrieben – "
+            + "nichts wird gespeichert oder gesendet.\n"
             + "• Klicks und Mausrad werden nur als „passiert gerade“ erkannt. Tastendrücke werden nicht "
             + "mitgelesen – Tippen wird nur daran erkannt, dass eine Eingabe ohne Maus kam.\n"
-            + "• V2 Shade misst grob die Helligkeit des Bildschirms (winziges Raster, sofort verworfen).\n"
-            + "• Crawler hat keinen Internetzugriff.", 9));
+            + "• Nur das Gedächtnis von V3 wird gespeichert (Plätze, Programmnamen + Minuten, Vertrauen), keine Texte.\n"
+            + "• Crawler hat keinen Internetzugriff.\n"
+            + "• Das eingebaute Sprachmodell ist Gemma 3 4B von Google. Gemma is provided under and subject to the Gemma "
+            + "Terms of Use found at ai.google.dev/gemma/terms.", 9));
 
         col.Controls.Add(Header("Status"));
         var status = Text_(TrayApp.Status, 8.5f);
@@ -189,6 +236,18 @@ internal sealed class SettingsForm : Form
         return c;
     }
 
+    (Control, ProgressBar, Label) MoodBar(string label, Color color)
+    {
+        var p = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, AutoSize = true, WrapContents = false, Margin = new Padding(0, S(4), 0, 0) };
+        var l = new Label { Text = label, Width = S(80), TextAlign = ContentAlignment.MiddleLeft, Height = S(20) };
+        var bar = new ProgressBar { Width = S(300), Height = S(14), Maximum = 100, Style = ProgressBarStyle.Continuous, ForeColor = color, Margin = new Padding(0, S(3), 0, 0) };
+        var v = new Label { Text = "–", Width = S(40), Height = S(20), TextAlign = ContentAlignment.MiddleLeft };
+        p.Controls.Add(l);
+        p.Controls.Add(bar);
+        p.Controls.Add(v);
+        return (p, bar, v);
+    }
+
     Control Slider(string label, int value, int min, int max, Action<int> set)
     {
         var p = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, Margin = new Padding(0, S(8), 0, 0) };
@@ -255,6 +314,17 @@ internal sealed class SettingsForm : Form
         };
         var desc = new Label { Text = k.Desc, AutoSize = true, MaximumSize = new Size(tw, 0), Left = tx, Font = new Font("Segoe UI", 9) };
         var box = new CheckBox { Text = "aktiv", AutoSize = true, Checked = settings.Active.Contains(k.Id) };
+        NumericUpDown count = null;
+        if (k.Smart)
+        {
+            count = new NumericUpDown { Minimum = 1, Maximum = 3, Value = Math.Clamp(settings.V3Count, 1, 3), Width = S(44) };
+            count.ValueChanged += (_, _) =>
+            {
+                if (syncing) return;
+                settings.V3Count = (int)count.Value;
+                settings.Save();
+            };
+        }
         box.CheckedChanged += (_, _) =>
         {
             if (syncing) return;
@@ -266,6 +336,13 @@ internal sealed class SettingsForm : Form
         card.Controls.Add(chip);
         card.Controls.Add(desc);
         card.Controls.Add(box);
+        Label countLabel = null;
+        if (count != null)
+        {
+            countLabel = new Label { Text = "Anzahl", AutoSize = true, Font = new Font("Segoe UI", 8) };
+            card.Controls.Add(count);
+            card.Controls.Add(countLabel);
+        }
         void Layout_()
         {
             chip.Top = name.Bottom + S(4);
@@ -273,6 +350,17 @@ internal sealed class SettingsForm : Form
             card.Height = Math.Max(pic.Bottom, desc.Bottom) + S(12);
             box.Left = card.Width - box.Width - S(12);
             box.Top = (card.Height - box.Height) / 2;
+            if (count != null)
+            {
+                count.Left = card.Width - count.Width - S(14);
+                count.Top = box.Bottom + S(10);
+                countLabel.Left = count.Left;
+                countLabel.Top = count.Top - countLabel.Height + S(2) - S(16);
+                box.Top -= S(18);
+                count.Top = box.Bottom + S(20);
+                countLabel.Top = box.Bottom + S(4);
+                card.Height = Math.Max(card.Height, count.Bottom + S(12));
+            }
         }
         card.HandleCreated += (_, _) => Layout_();
         name.SizeChanged += (_, _) => Layout_();

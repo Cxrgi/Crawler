@@ -78,6 +78,30 @@ internal static unsafe class Native
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     public struct MONITORINFO { public uint cbSize; public RECT rcMonitor, rcWork; public uint dwFlags; }
 
+    public const int GWL_STYLE = -16;
+    public const long WS_CAPTION = 0x00C00000, WS_THICKFRAME = 0x00040000;
+    public const uint CURSOR_SHOWING = 1;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct CURSORINFO { public uint cbSize, flags; public IntPtr hCursor; public POINT pt; }
+
+    public delegate bool MonitorEnumProc(IntPtr mon, IntPtr hdc, ref RECT r, IntPtr data);
+
+    public sealed record ScreenInfo(IntPtr Handle, RECT Bounds, RECT Work, bool Primary);
+
+    /// <summary>Alle angeschlossenen Monitore (physische Pixel), der Hauptmonitor zuerst.</summary>
+    public static List<ScreenInfo> Monitors()
+    {
+        var list = new List<ScreenInfo>();
+        EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr mon, IntPtr hdc, ref RECT r, IntPtr data) =>
+        {
+            var mi = new MONITORINFO { cbSize = (uint)Marshal.SizeOf<MONITORINFO>() };
+            if (GetMonitorInfo(mon, ref mi)) list.Add(new ScreenInfo(mon, mi.rcMonitor, mi.rcWork, (mi.dwFlags & 1) != 0));
+            return true;
+        }, IntPtr.Zero);
+        return list.OrderByDescending(m => m.Primary).ThenBy(m => m.Bounds.Left).ToList();
+    }
+
     public delegate IntPtr LowLevelProc(int nCode, IntPtr wParam, IntPtr lParam);
     public delegate void WinEventProc(IntPtr hook, uint ev, IntPtr hwnd, int idObject, int idChild, uint thread, uint time);
 
@@ -110,7 +134,10 @@ internal static unsafe class Native
     [DllImport("user32.dll")] public static extern IntPtr MonitorFromPoint(POINT p, uint flags);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool GetMonitorInfo(IntPtr mon, ref MONITORINFO info);
     [DllImport("shcore.dll")] public static extern int GetDpiForMonitor(IntPtr mon, int type, out uint dpiX, out uint dpiY);
-    [DllImport("shell32.dll")] public static extern int SHQueryUserNotificationState(out int state);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] public static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);
+    [DllImport("user32.dll")] public static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr clip, MonitorEnumProc proc, IntPtr data);
+    [DllImport("user32.dll")] public static extern bool GetCursorInfo(ref CURSORINFO info);
+    [DllImport("gdi32.dll")] public static extern bool BitBlt(IntPtr dst, int x, int y, int w, int h, IntPtr src, int sx, int sy, uint rop);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr GetModuleHandle(string name);
 
     [DllImport("gdi32.dll")] public static extern IntPtr CreateCompatibleDC(IntPtr hdc);

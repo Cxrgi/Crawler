@@ -6,42 +6,58 @@ using SkiaSharp;
 namespace Crawler.Windows;
 
 /// <summary>
-/// Eigener Thread für Simulation und Zeichnen. Alle Änderungen an der Szene kommen als Aufträge
-/// über <see cref="Post"/> hier an, damit die Szene nur von diesem Thread angefasst wird.
+/// Eigener Thread für Simulation und Zeichnen – über alle Monitore. Jeder Monitor hat sein
+/// eigenes durchsichtiges Fenster; die Spinnen leben in einer gemeinsamen Welt und können von
+/// einem Monitor zum anderen laufen. Änderungen an der Szene kommen als Aufträge über Post().
 ///
-/// Akku: Bewegung läuft im Takt des Bildschirms (DwmFlush), höchstens ~60 Bilder/s. Ruhen alle
-/// Spinnen, wird nur alle 100 ms nachgesehen und nur neu gezeichnet, wenn sich etwas ändert.
-/// Neu gezeichnet und übertragen wird nur das Rechteck, in dem sich etwas bewegt.
+/// Akku: Bewegung im Takt des Bildschirms, höchstens ~60 Bilder/s. Ruhen alle Spinnen, nur
+/// alle 100 ms nachsehen und nur neu zeichnen, wenn sich etwas ändert. Pro Monitor wird nur das
+/// Rechteck neu gezeichnet und übertragen, in dem sich etwas bewegt.
 /// </summary>
 internal sealed class Engine : IDisposable
 {
-    readonly OverlayWindow overlay;
+    public sealed class Screen
+    {
+        public OverlayWindow Window;
+        public SKRect Viewport;   // Weltkoordinaten
+        public bool Hidden;
+        public int Key;
+    }
+
     readonly Scene scene;
-    readonly ConcurrentQueue<Action<Scene>> queue = new();
+    readonly ConcurrentQueue<(Action<Scene> a, bool dirty)> queue = new();
     readonly AutoResetEvent wake = new(false);
     readonly Thread thread;
     volatile bool stop;
     volatile bool visible;
+    volatile List<Screen> screens = new();
     bool needFull = true;
 
-    // vom Render-Thread veröffentlicht, von anderen Threads gelesen
     public volatile bool AllAsleep;
     public volatile bool NeedsLuminance;
     public volatile bool HasSpiders;
+    public volatile List<(float x, float y)> SpiderPositions = new();
+    public volatile object MoodBox; // (float,float,float,float)?
 
-    public Engine(OverlayWindow overlay, float density)
+    public Engine(float density)
     {
-        this.overlay = overlay;
         scene = new Scene(density);
-        scene.SetSize(overlay.Width, overlay.Height);
         thread = new Thread(Loop) { IsBackground = true, Name = "crawler-render", Priority = ThreadPriority.AboveNormal };
         thread.Start();
     }
 
-    public void Post(Action<Scene> a)
+    /// <summary>Auftrag an die Szene. Leise Aufträge (Mauszeiger, Statistik) wecken die Schleife
+    /// nicht und lösen kein Neuzeichnen aus – das spart Akku.</summary>
+    public void Post(Action<Scene> a, bool quiet = false)
     {
-        queue.Enqueue(a);
-        wake.Set();
+        queue.Enqueue((a, !quiet));
+        if (!quiet) wake.Set();
+    }
+
+    public void SetScreens(List<Screen> list)
+    {
+        screens = list;
+        Post(_ => needFull = true);
     }
 
     public bool Visible
@@ -49,10 +65,13 @@ internal sealed class Engine : IDisposable
         get => visible;
         set
         {
+            if (visible == value) return;
             visible = value;
             Post(_ => needFull = true);
         }
     }
+
+    public void RequestFull() => Post(_ => needFull = true);
 
     void Loop()
     {
@@ -74,10 +93,7 @@ internal sealed class Engine : IDisposable
             {
                 if (Native.DwmFlush() != 0) Thread.Sleep(8);
             }
-            else if (!changed && !needFull)
-            {
-                wake.WaitOne(100);
-            }
+            else if (!changed && !needFull) wake.WaitOne(100);
             changed |= Drain();
             double now = sw.Elapsed.TotalSeconds;
             double dt = now - last;
@@ -88,26 +104,26 @@ internal sealed class Engine : IDisposable
             bool redraw = needFull || changed || busy || scene.Busy || scene.WantsIdleRedraw;
             if (redraw)
             {
-                try
+                bool full = needFull;
+                needFull = false;
+                foreach (var s in screens)
                 {
-                    lock (overlay.Gate)
+                    if (s.Hidden) continue;
+                    try
                     {
-                        var surface = overlay.Surface;
-                        if (surface == null) continue;
-                        if (scene.World.Width != overlay.Width || scene.World.Height != overlay.Height)
+                        lock (s.Window.Gate)
                         {
-                            scene.SetSize(overlay.Width, overlay.Height);
-                            needFull = true;
+                            var surface = s.Window.Surface;
+                            if (surface == null) continue;
+                            var dirty = scene.Render(surface.Canvas, s.Viewport, s.Key, !full);
+                            if (!dirty.IsEmpty) s.Window.Present(dirty);
                         }
-                        var dirty = scene.Render(surface.Canvas, !needFull);
-                        needFull = false;
-                        if (!dirty.IsEmpty) overlay.Present(dirty);
                     }
-                }
-                catch (Exception e)
-                {
-                    Log.Write("render", e);
-                    Thread.Sleep(200);
+                    catch (Exception e)
+                    {
+                        Log.Write("render", e);
+                        Thread.Sleep(200);
+                    }
                 }
             }
             Publish();
@@ -117,24 +133,28 @@ internal sealed class Engine : IDisposable
     bool Drain()
     {
         bool any = false;
-        while (queue.TryDequeue(out var a))
+        while (queue.TryDequeue(out var item))
         {
-            any = true;
-            try { a(scene); }
+            any |= item.dirty;
+            try { item.a(scene); }
             catch (Exception e) { Log.Write("engine", e); }
         }
         return any;
     }
+
+    int publishTick;
 
     void Publish()
     {
         AllAsleep = scene.AllAsleep;
         NeedsLuminance = scene.NeedsLuminance;
         HasSpiders = scene.HasSpiders;
+        if (++publishTick % 10 == 0)
+        {
+            SpiderPositions = scene.SpiderScreenPositions();
+            MoodBox = scene.Mood();
+        }
     }
-
-    /// <summary>Alles neu zeichnen (z.B. nach Größenänderung).</summary>
-    public void RequestFull() => Post(_ => needFull = true);
 
     public void Dispose()
     {
@@ -151,7 +171,9 @@ internal static class Log
         try
         {
             Directory.CreateDirectory(Settings.Dir);
-            File.AppendAllText(Path.Combine(Settings.Dir, "log.txt"), $"{DateTime.Now:s} [{where}] {e}\n");
+            var path = Path.Combine(Settings.Dir, "log.txt");
+            if (File.Exists(path) && new FileInfo(path).Length > 512 * 1024) File.Delete(path);
+            File.AppendAllText(path, $"{DateTime.Now:s} [{where}] {e}\n");
         }
         catch { }
     }

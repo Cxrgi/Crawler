@@ -1,3 +1,5 @@
+using System.Text.Json;
+using Crawler.Brain;
 using Crawler.Core;
 using Microsoft.Win32;
 using SkiaSharp;
@@ -6,69 +8,85 @@ using static Crawler.Windows.Native;
 namespace Crawler.Windows;
 
 /// <summary>
-/// Läuft im Infobereich der Taskleiste und verbindet alles: Overlay, Render-Thread, Scanner,
-/// Beobachter, Einstellungen.
+/// Läuft im Infobereich der Taskleiste und verbindet alles: ein Overlay pro Monitor, den
+/// Render-Thread, die Augen (Bildanalyse + Texterkennung), den Beobachter, das Gedächtnis von V3
+/// und die Einstellungen.
 /// </summary>
 internal sealed class TrayApp : ApplicationContext
 {
     readonly Settings settings;
     readonly NotifyIcon tray;
-    readonly OverlayWindow overlay;
     readonly Engine engine;
-    readonly Scanner scanner;
+    readonly Seer seer;
     readonly Watcher watcher;
+    Thinker thinker;
     readonly System.Windows.Forms.Timer housekeeping;
     readonly float density;
+    readonly HashSet<IntPtr> ownWindows = new();
+    List<ScreenInfo> monitors = new();
+    List<Engine.Screen> screens = new();
+    (float x, float y, float w, float h) virt;
+    volatile HashSet<int> hiddenMonitors = new();
     SettingsForm form;
     bool sessionLocked;
     volatile HashSet<string> favs;
     List<Anchor> lastAnchors = new();
-    long nextShade;
-    bool shadeBusy;
     int hkTicks;
+    string hiddenReason = "";
+    string lastApp = "";
+    DateTime appTick = DateTime.Now;
+
     public static Icon AppIcon { get; } = LoadIcon();
+    /// <summary>Kurzer Zustand fürs Einstellungsfenster (hilft bei der Fehlersuche).</summary>
+    public static volatile string Status = "Starte …";
+    public static TrayApp Instance { get; private set; }
 
     public TrayApp(bool showSettings)
     {
+        Instance = this;
         settings = Settings.Load();
         favs = settings.FavSet();
         density = PrimaryDensity();
+        engine = new Engine(density);
+        LoadMemory();
+        BuildScreens();
 
-        var mon = PrimaryMonitor().rcMonitor;
-        overlay = new OverlayWindow(mon.Left, mon.Top, mon.Width, mon.Height);
-        engine = new Engine(overlay, density);
-
-        watcher = new Watcher(() => scanner?.FocusRect as SKRect?);
-        scanner = new Scanner(() => engine.Visible && !engine.AllAsleep, () => favs, () => overlay.Handle, OnScan);
+        watcher = new Watcher(() => monitors, ownWindows);
+        seer = new Seer(density, () => monitors, () => hiddenMonitors, () => engine.Visible && !engine.AllAsleep,
+            () => engine.SpiderPositions, () => favs, () => virt, OnSeen);
 
         watcher.Click += (x, y) =>
         {
             engine.Post(s => s.OnUserActivity());
             if (settings.Tap && engine.Visible) engine.Post(s => s.OnTap(x, y));
-            scanner.Trigger();
+            seer.Trigger();
         };
         watcher.Wheel += () =>
         {
             engine.Post(s => s.OnUserActivity());
             if (engine.Visible) engine.Post(s => s.OnScroll());
-            scanner.Trigger();
+            seer.Trigger();
         };
-        watcher.UserActivity += () => engine.Post(s => s.OnUserActivity());
+        watcher.UserActivity += () => engine.Post(s => s.OnUserActivity(), quiet: true);
         watcher.Typing += () =>
         {
-            PushTypingArea();
+            var area = watcher.TypingArea;
+            engine.Post(s => s.SetTyping(area));
             if (engine.Visible) engine.Post(s => s.OnTyping());
         };
         watcher.ForegroundChanged += () =>
         {
             engine.Post(s => s.OnWindowChanged());
             UpdateVisibility();
-            scanner.Trigger();
+            seer.Trigger();
         };
-        watcher.Notification += () =>
+        watcher.Notification += () => { if (engine.Visible) engine.Post(s => s.OnNotification()); };
+        watcher.WindowMoved += (old, dx, dy) =>
         {
-            if (engine.Visible) engine.Post(s => s.OnNotification());
+            var r = new SKRect(old.Left, old.Top, old.Right, old.Bottom);
+            engine.Post(s => s.OnWindowMoved(r, dx, dy));
         };
+        watcher.Cursor += (shown, x, y, vx, vy) => engine.Post(s => s.SetCursor(shown, x, y, vx, vy), quiet: true);
 
         SystemEvents.SessionSwitch += OnSessionSwitch;
         SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
@@ -80,7 +98,6 @@ internal sealed class TrayApp : ApplicationContext
 
         settings.Changed += ApplySettings;
         ApplySettings();
-        overlay.Show();
 
         housekeeping = new System.Windows.Forms.Timer { Interval = 250 };
         housekeeping.Tick += (_, _) => Housekeeping();
@@ -95,6 +112,102 @@ internal sealed class TrayApp : ApplicationContext
         return s != null ? new Icon(s) : SystemIcons.Application;
     }
 
+    // ------------------------------------------------------------ Monitore
+    void BuildScreens()
+    {
+        foreach (var s in screens)
+        {
+            ownWindows.Remove(s.Window.Handle);
+            s.Window.Dispose();
+        }
+        monitors = Native.Monitors();
+        if (monitors.Count == 0) monitors.Add(new ScreenInfo(IntPtr.Zero, PrimaryMonitor().rcMonitor, PrimaryMonitor().rcWork, true));
+        int minX = monitors.Min(m => m.Bounds.Left), minY = monitors.Min(m => m.Bounds.Top);
+        int maxX = monitors.Max(m => m.Bounds.Right), maxY = monitors.Max(m => m.Bounds.Bottom);
+        virt = (minX, minY, maxX - minX, maxY - minY);
+        var list = new List<Engine.Screen>();
+        for (int i = 0; i < monitors.Count; i++)
+        {
+            var b = monitors[i].Bounds;
+            var win = new OverlayWindow(b.Left, b.Top, b.Width, b.Height);
+            ownWindows.Add(win.Handle);
+            list.Add(new Engine.Screen
+            {
+                Window = win,
+                Viewport = new SKRect(b.Left - minX, b.Top - minY, b.Right - minX, b.Bottom - minY),
+                Key = i,
+                Hidden = true,
+            });
+        }
+        screens = list;
+        engine.SetScreens(list);
+        hiddenMonitors = new HashSet<int>();
+        var primaryWork = monitors[0].Work;
+        float d = density;
+        // Windows-Benachrichtigungen erscheinen unten rechts auf dem Hauptmonitor
+        var status = new SKRect(primaryWork.Right - 380 * d, primaryWork.Bottom - 150 * d, primaryWork.Right - 20 * d, primaryWork.Bottom - 30 * d);
+        var v = virt;
+        engine.Post(s =>
+        {
+            s.SetOrigin(v.x, v.y);
+            s.World.Status = SKRect.Create(status.Left - v.x, status.Top - v.y, status.Width, status.Height);
+        });
+        ApplyAreas(force: true);
+    }
+
+    /// <summary>Monitore, die gerade gemieden werden (Vollbild, ausgeschlossenes Programm).</summary>
+    HashSet<int> ComputeHidden(List<string> reasons)
+    {
+        var hide = new HashSet<int>();
+        if (watcher == null) return hide;
+        if (settings.FsHide && watcher.FullscreenMonitors.Count > 0)
+        {
+            hide.UnionWith(watcher.FullscreenMonitors);
+            reasons.Add(watcher.FullscreenInfo);
+        }
+        if (settings.Blocked.Contains(watcher.ForegroundProcess) && watcher.ForegroundWindow != IntPtr.Zero)
+        {
+            var mon = MonitorFromWindow(watcher.ForegroundWindow, MONITOR_DEFAULTTONEAREST);
+            int idx = monitors.FindIndex(m => m.Handle == mon);
+            if (idx >= 0 && hide.Add(idx)) reasons.Add($"{watcher.ForegroundProcess} (ausgeschlossen) auf Monitor {idx + 1}");
+        }
+        return hide;
+    }
+
+    /// <summary>Begehbare Flächen = alle Monitore ohne Vollbild/ausgeschlossene Programme.</summary>
+    void ApplyAreas(bool force = false)
+    {
+        var reasons = new List<string>();
+        var hide = ComputeHidden(reasons);
+        hiddenReason = string.Join(" · ", reasons);
+        bool want = settings.Enabled && settings.Active.Count > 0 && !sessionLocked;
+        bool vis = want && hide.Count < screens.Count;
+        if (vis != engine.Visible)
+        {
+            engine.Visible = vis;
+            force = true;
+            if (vis) seer?.Trigger();
+        }
+        if (!force && hide.SetEquals(hiddenMonitors)) return;
+        hiddenMonitors = hide;
+        var areas = new List<SKRect>();
+        for (int i = 0; i < screens.Count; i++)
+        {
+            bool h = hide.Contains(i) || !vis;
+            screens[i].Hidden = h;
+            if (h) screens[i].Window.Hide();
+            else
+            {
+                screens[i].Window.Show();
+                screens[i].Window.KeepOnTop();
+            }
+            if (!hide.Contains(i)) areas.Add(screens[i].Viewport);
+        }
+        var v = virt;
+        if (areas.Count > 0) engine.Post(s => s.SetAreas(areas, (int)v.w, (int)v.h));
+        engine.RequestFull();
+    }
+
     // ------------------------------------------------------------ Einstellungen
     void ApplySettings()
     {
@@ -103,108 +216,152 @@ internal sealed class TrayApp : ApplicationContext
         var ids = s.Active.ToList();
         engine.Post(sc =>
         {
-            sc.SetActive(ids);
-            sc.SetLook(s.Scale, s.Speed, s.Label, s.Hud);
+            sc.SetLook(s.Scale, s.Speed, s.Label, s.Hud, s.GlitchSkin, s.Thoughts);
+            sc.SetActive(ids, s.V3Count);
             sc.World.SystemDark = IsSystemDark();
         });
         engine.RequestFull();
         Autostart.Set(s.Autostart);
+        UpdateThinker();
         UpdateVisibility();
         RebuildMenu();
-        scanner.Trigger();
+        seer.Trigger();
     }
 
-    void UpdateVisibility()
-    {
-        bool blocked = settings.Blocked.Contains(watcher.ForegroundProcess);
-        bool vis = settings.Enabled && settings.Active.Count > 0 && !sessionLocked
-                   && !(settings.FsHide && watcher.Fullscreen) && !blocked;
-        if (vis == engine.Visible) return;
-        engine.Visible = vis;
-        if (vis)
-        {
-            overlay.Show();
-            overlay.KeepOnTop();
-            scanner.Trigger();
-        }
-        else overlay.Hide();
-    }
+    void UpdateVisibility() => ApplyAreas();
 
     void Housekeeping()
     {
         UpdateVisibility();
-        if (!engine.Visible) return;
-        if (++hkTicks % 8 == 0) overlay.KeepOnTop(); // alle 2 s wieder ganz nach vorne
-        // Shade: Helligkeit messen (nur wenn eine Shade-Spinne wach ist)
-        long now = Environment.TickCount64;
-        if (engine.NeedsLuminance && !shadeBusy && now >= nextShade)
+        hkTicks++;
+        if (engine.Visible && hkTicks % 8 == 0)
+            foreach (var s in screens) if (!s.Hidden) s.Window.KeepOnTop();
+        // Programm-Zeit fürs Gedächtnis und die Gedanken
+        if (hkTicks % 4 == 0)
         {
-            nextShade = now + 1000;
-            shadeBusy = true;
+            var now = DateTime.Now;
+            double minutes = (now - appTick).TotalMinutes;
+            appTick = now;
+            string app = watcher.ForegroundProcess, title = watcher.ForegroundTitle;
+            float inApp = watcher.MinutesInApp, rate = watcher.TypingRate;
+            bool active = engine.Visible;
+            engine.Post(s =>
+            {
+                s.SetAppInfo(app, inApp, rate, title);
+                if (active && s.HasSmart && minutes < 1) s.World.Memory.AddAppTime(app, minutes);
+            }, quiet: true);
+            if (app != lastApp) lastApp = app;
+        }
+        if (hkTicks % 240 == 0) SaveMemory(); // jede Minute
+        string vis = engine.Visible ? "" : " · versteckt" + (sessionLocked ? " (PC gesperrt)" : "");
+        if (!string.IsNullOrEmpty(hiddenReason)) vis += " · " + hiddenReason;
+        if (!settings.Enabled) vis = " · Krabbeln aus";
+        Status = statusCore + vis + "\nKI-Gedanken: " + AiStatus;
+    }
+
+    string statusCore = "";
+
+    void OnSeen(Seer.Output o)
+    {
+        lastAnchors = o.Anchors;
+        int words = o.Anchors.Count(a => a.Kind == Anchor.Word);
+        statusCore = $"{DateTime.Now:HH:mm:ss} · {monitors.Count} Monitor(e) · {o.Anchors.Count} Halte-Punkte ({words} Wörter) · " +
+                     $"Texterkennung: {o.OcrWords} Wörter ({seer.OcrLanguage}) · {o.Millis} ms" +
+                     (o.Motion != null ? " · Bewegung erkannt" : "");
+        var list = o.Anchors;
+        var typing = watcher.TypingArea;
+        engine.Post(s =>
+        {
+            s.SetAnchors(list, typing, null);
+            s.SetMotion(o.Motion, o.MotionStrength);
+            if (o.Words != null) s.SetWords(o.Words);
+            if (o.Lum != null) s.World.SetLuminance(o.Lum, o.LumCols, o.LumRows, o.LumCell);
+        });
+    }
+
+    // ------------------------------------------------------------ KI-Gedanken
+    string AiStatus => !settings.Thoughts ? "aus (Gedankenblasen aus)" : !settings.AiThoughts ? "aus (feste Sprüche)"
+        : !settings.Active.Contains(5) ? "aus (nur V3 denkt)" : thinker?.Status ?? "aus";
+
+    /// <summary>
+    /// Startet das Sprachmodell nur, wenn es gebraucht wird (Gedankenblasen + KI an + V3 aktiv).
+    /// Das Modell steckt in der EXE und wird von dort eingeblendet – nichts wird entpackt.
+    /// </summary>
+    void UpdateThinker()
+    {
+        bool want = settings.Thoughts && settings.AiThoughts && settings.Active.Contains(5);
+        if (want && thinker == null)
+        {
+            thinker = new Thinker(AiContext.System, FindModel);
+            thinker.Done += (tag, text) =>
+            {
+                var clean = AiContext.Clean(text);
+                var (spider, seq) = ((Spider, int))tag;
+                engine.Post(s => spider.AiThought(seq, clean));
+            };
+            var t = thinker;
+            engine.Post(s => s.World.AiRequest = (spider, seq, text) => t.Request((spider, seq), text));
+        }
+        else if (!want && thinker != null)
+        {
+            var old = thinker;
+            thinker = null;
+            engine.Post(s => s.World.AiRequest = null);
+            Task.Run(() => old.Dispose());
+        }
+    }
+
+    static (string, long, long)? FindModel()
+    {
+        var exe = Environment.ProcessPath;
+        var inExe = exe == null ? null : Thinker.FindAppended(exe);
+        if (inExe != null) return inExe;
+        // zum Entwickeln: Modelldatei neben der EXE
+        var dir = Path.GetDirectoryName(exe ?? "") ?? "";
+        var file = Directory.Exists(dir) ? Directory.GetFiles(dir, "*.gguf").FirstOrDefault() : null;
+        return file == null ? null : (file, 0L, new FileInfo(file).Length);
+    }
+
+    // ------------------------------------------------------------ Gedächtnis
+    static string MemoryPath => Path.Combine(Settings.Dir, "memory.json");
+
+    void LoadMemory()
+    {
+        try
+        {
+            if (!File.Exists(MemoryPath)) return;
+            var mem = JsonSerializer.Deserialize<Memory>(File.ReadAllText(MemoryPath));
+            if (mem != null) engine.Post(s => s.World.Memory = mem);
+        }
+        catch (Exception e) { Log.Write("memory-load", e); }
+    }
+
+    public void SaveMemory()
+    {
+        engine.Post(s =>
+        {
+            s.World.Memory.LastSeen = DateTime.Now;
+            string json = JsonSerializer.Serialize(s.World.Memory, new JsonSerializerOptions { WriteIndented = true });
             Task.Run(() =>
             {
                 try
                 {
-                    var r = ShadeSampler.Sample(density);
-                    if (r is var (g, cols, rows, cell)) engine.Post(s => s.World.SetLuminance(g, cols, rows, cell));
+                    Directory.CreateDirectory(Settings.Dir);
+                    File.WriteAllText(MemoryPath, json);
                 }
-                catch (Exception e) { Log.Write("shade", e); }
-                finally { shadeBusy = false; }
+                catch (Exception e) { Log.Write("memory-save", e); }
             });
-        }
-        if (watcher.TypingArea == null && typingPushed)
-        {
-            typingPushed = false;
-            PushAnchors();
-        }
+        });
     }
 
-    // ------------------------------------------------------------ Anker
-    bool typingPushed;
-
-    /// <summary>Kurzer Zustand fürs Einstellungsfenster (hilft bei der Fehlersuche).</summary>
-    public static volatile string Status = "Starte …";
-
-    void OnScan(List<Anchor> anchors, SKRect? _)
+    public void ResetMemory()
     {
-        lastAnchors = anchors;
-        int words = anchors.Count(a => a.Kind == Anchor.Word);
-        Status = $"{DateTime.Now:HH:mm:ss} · {anchors.Count} Halte-Punkte ({words} Wörter/Texte) · vorne: "
-                 + (string.IsNullOrEmpty(watcher.ForegroundProcess) ? "?" : watcher.ForegroundProcess)
-                 + (engine.Visible ? "" : " · versteckt");
-        PushAnchors();
+        engine.Post(s => s.World.Memory = new Memory());
+        SaveMemory();
     }
 
-    void PushTypingArea()
-    {
-        typingPushed = true;
-        PushAnchors();
-    }
-
-    void PushAnchors()
-    {
-        var list = new List<Anchor>(lastAnchors);
-        var typing = watcher.TypingArea;
-        if (typing is SKRect t)
-        {
-            // zu wenig zum Festhalten um den Cursor? Dann "Buchstaben" links vom Cursor annehmen
-            int inside = list.Count(a => t.Contains(a.R.MidX, a.R.MidY));
-            if (inside < 6)
-            {
-                float cell = 18 * density, y = t.MidY - 9 * density;
-                for (int i = 0; i < 14; i++)
-                {
-                    float x = t.Right - 60 * density - (i + 1) * cell;
-                    list.Add(new Anchor(new SKRect(x + 2, y, x + cell - 2, y + 18 * density), Anchor.Key));
-                }
-            }
-        }
-        var wa = PrimaryMonitor().rcWork;
-        // Windows-Benachrichtigungen erscheinen unten rechts über der Taskleiste
-        var status = new SKRect(wa.Right - 380 * density, wa.Bottom - 150 * density, wa.Right - 20 * density, wa.Bottom - 30 * density);
-        float ox = overlay.X0, oy = overlay.Y0;
-        engine.Post(s => s.SetAnchors(list, typing, status, ox, oy));
-    }
+    /// <summary>Laune der ersten V3 (Energie, Hunger, Neugier, Vertrauen) oder null.</summary>
+    public (float, float, float, float)? Mood => engine.MoodBox as (float, float, float, float)?;
 
     // ------------------------------------------------------------ Systemereignisse
     void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
@@ -218,10 +375,9 @@ internal sealed class TrayApp : ApplicationContext
 
     void OnDisplayChanged(object sender, EventArgs e)
     {
-        var mon = PrimaryMonitor().rcMonitor;
-        overlay.Resize(mon.Left, mon.Top, mon.Width, mon.Height);
+        BuildScreens();
         engine.RequestFull();
-        scanner.Trigger();
+        seer.Trigger();
     }
 
     void OnUserPrefChanged(object sender, UserPreferenceChangedEventArgs e)
@@ -245,8 +401,7 @@ internal sealed class TrayApp : ApplicationContext
     {
         var old = tray.ContextMenuStrip;
         var menu = new ContextMenuStrip();
-        var head = new ToolStripMenuItem("CRAWLER") { Enabled = false, Font = new Font("Consolas", 9, FontStyle.Bold) };
-        menu.Items.Add(head);
+        menu.Items.Add(new ToolStripMenuItem("CRAWLER") { Enabled = false, Font = new Font("Consolas", 9, FontStyle.Bold) });
         menu.Items.Add(new ToolStripSeparator());
         foreach (var k in SpiderKind.All)
         {
@@ -260,6 +415,13 @@ internal sealed class TrayApp : ApplicationContext
             menu.Items.Add(item);
         }
         menu.Items.Add(new ToolStripSeparator());
+        var glitch = new ToolStripMenuItem("Glitch-Skin") { Checked = settings.GlitchSkin, CheckOnClick = true };
+        glitch.CheckedChanged += (_, _) =>
+        {
+            settings.GlitchSkin = glitch.Checked;
+            settings.Save();
+        };
+        menu.Items.Add(glitch);
         var crawl = new ToolStripMenuItem("Krabbeln") { Checked = settings.Enabled, CheckOnClick = true };
         crawl.CheckedChanged += (_, _) =>
         {
@@ -271,12 +433,11 @@ internal sealed class TrayApp : ApplicationContext
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Beenden", null, (_, _) => ExitThread());
         tray.ContextMenuStrip = menu;
-        if (old != null) BeginInvokeDispose(old);
+        if (old != null) DisposeLater(old);
     }
 
-    static void BeginInvokeDispose(ContextMenuStrip m)
+    static void DisposeLater(ContextMenuStrip m)
     {
-        // nicht während das Menü noch offen ist entsorgen
         var t = new System.Windows.Forms.Timer { Interval = 500 };
         t.Tick += (_, _) =>
         {
@@ -292,6 +453,7 @@ internal sealed class TrayApp : ApplicationContext
         if (form == null || form.IsDisposed)
         {
             form = new SettingsForm(settings, density);
+            form.HandleCreated += (_, _) => ownWindows.Add(form.Handle);
             form.FormClosed += (_, _) => form = null;
             form.Show();
         }
@@ -304,6 +466,8 @@ internal sealed class TrayApp : ApplicationContext
 
     protected override void ExitThreadCore()
     {
+        SaveMemory();
+        Thread.Sleep(150);
         housekeeping.Stop();
         SystemEvents.SessionSwitch -= OnSessionSwitch;
         SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
@@ -311,9 +475,10 @@ internal sealed class TrayApp : ApplicationContext
         tray.Visible = false;
         tray.Dispose();
         watcher.Dispose();
-        scanner.Dispose();
+        seer.Dispose();
+        thinker?.Dispose();
         engine.Dispose();
-        overlay.Dispose();
+        foreach (var s in screens) s.Window.Dispose();
         form?.Close();
         base.ExitThreadCore();
     }
