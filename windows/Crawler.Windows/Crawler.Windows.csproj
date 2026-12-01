@@ -11,7 +11,7 @@
     <AssemblyName>Crawler</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>crawler.ico</ApplicationIcon>
-    <Version>3.0.1</Version>
+    <Version>4.0.0</Version>
     <Product>Crawler</Product>
     <Description>Bildschirm-Spinnen für den Desktop</Description>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
@@ -26,6 +26,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Crawler.Core/Crawler.Core.csproj" />
+    <ProjectReference Include="../Crawler.Brain/Crawler.Brain.csproj" />
     <PackageReference Include="SkiaSharp.NativeAssets.Win32" Version="3.119.1" />
     <EmbeddedResource Include="crawler.ico" LogicalName="crawler.ico" />
   </ItemGroup>

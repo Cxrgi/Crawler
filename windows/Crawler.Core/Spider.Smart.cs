@@ -745,17 +745,54 @@ public sealed partial class Spider
     }
 
     // ------------------------------------------------------------ Gedanken
+    long aiPendingSince;
+    int aiSeq;
+
     void Think_(string ev, string arg = null)
     {
         if (!Kind.Smart || !w.Thoughts) return;
         bool idle = ev == "idle";
         if (!idle && thoughtCooldown > 0) return;
         if (idle && bubbleTimer > 0) return;
+        // KI vorhanden: Situation beschreiben, das Modell formuliert im Hintergrund
+        // neue Ereignisse ersetzen eine noch laufende Anfrage; Nachdenken (idle) wartet
+        bool pending = w.Now - aiPendingSince <= 15000;
+        if (w.AiRequest != null && (!pending || !idle))
+        {
+            if (w.AiRequest(this, ++aiSeq, AiContext.Build(this, ev, arg, w)))
+            {
+                aiPendingSince = w.Now;
+                if (!idle) thoughtCooldown = 6f; // Nachdenken blockiert keine echten Ereignisse
+                return;
+            }
+        }
+        if (w.AiRequest != null && pending && idle) return; // gleich kommt was
         var text = w.ThoughtGen.Make(this, ev, arg);
         if (string.IsNullOrEmpty(text)) return;
+        ShowThought(text);
+    }
+
+    void ShowThought(string text)
+    {
         bubbleText = text;
         bubbleTotal = bubbleTimer = 3.2f + text.Length * 0.05f;
         thoughtCooldown = 6f;
+    }
+
+    /// <summary>Antwort der KI ist da (oder null = fehlgeschlagen → fester Spruch).</summary>
+    public void AiThought(int seq, string text, string fallbackEvent = "idle")
+    {
+        if (seq != aiSeq) return; // veraltet, inzwischen ist etwas anderes passiert
+        long waited = w.Now - aiPendingSince;
+        aiPendingSince = 0;
+        if (!w.Thoughts || State == Sleep && fallbackEvent != "sleep") return;
+        if (waited > 15000) return; // zu spät, passt nicht mehr
+        if (text != null) ShowThought(text);
+        else
+        {
+            var t = w.ThoughtGen.Make(this, fallbackEvent, null);
+            if (!string.IsNullOrEmpty(t)) ShowThought(t);
+        }
     }
 
     /// <summary>Begrüßung nach dem Start.</summary>

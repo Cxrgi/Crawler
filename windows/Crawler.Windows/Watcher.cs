@@ -24,6 +24,7 @@ internal sealed class Watcher : IDisposable
 
     public SKRect? TypingArea { get; private set; }
     public string ForegroundProcess { get; private set; } = "";
+    public string ForegroundTitle { get; private set; } = "";
     public IntPtr ForegroundWindow { get; private set; }
     /// <summary>Monitore (Index in der Monitorliste), auf denen gerade etwas im Vollbild läuft.</summary>
     public HashSet<int> FullscreenMonitors { get; private set; } = new();
@@ -185,6 +186,7 @@ internal sealed class Watcher : IDisposable
             if (proc != ForegroundProcess) appSince = DateTime.Now;
             ForegroundProcess = proc;
         }
+        ForegroundTitle = root == IntPtr.Zero ? "" : TitleOf(root);
         UpdateFullscreen();
     }
 

@@ -152,9 +152,10 @@ public sealed class Scene
         World.CursorSpeed = MathF.Sqrt(vx * vx + vy * vy);
     }
 
-    public void SetAppInfo(string app, float minutes, float typingRate)
+    public void SetAppInfo(string app, float minutes, float typingRate, string title = null)
     {
         World.ForegroundApp = app ?? "";
+        if (title != null) World.WindowTitle = title;
         World.AppMinutes = minutes;
         World.TypingRate = typingRate;
     }

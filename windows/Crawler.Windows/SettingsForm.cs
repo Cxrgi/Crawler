@@ -82,6 +82,12 @@ internal sealed class SettingsForm : Form
 
         col.Controls.Add(Header("V3 Smart"));
         col.Controls.Add(Check("Gedankenblasen (offline – nichts verlässt den PC)", settings.Thoughts, v => settings.Thoughts = v));
+        col.Controls.Add(Check("KI formuliert die Gedanken (eingebautes Sprachmodell Gemma 3, läuft nur auf diesem PC)",
+            settings.AiThoughts, v => settings.AiThoughts = v));
+        col.Controls.Add(Text_("Die KI bekommt einen kurzen Steckbrief: was gerade passiert, Programm und Fenstertitel, "
+            + "Uhrzeit, ein paar Wörter in der Nähe der Spinne, ihre Laune und Erinnerungen – und schreibt daraus einen "
+            + "Gedanken. Sie rechnet im Hintergrund mit niedriger Priorität (ein paar Sekunden pro Gedanke, ca. 2 GB "
+            + "Arbeitsspeicher) und braucht einen Prozessor mit AVX2. Ist sie aus oder nicht möglich, kommen feste Sprüche.", 9));
         col.Controls.Add(Text_("Laune der V3 (die erste, wenn mehrere laufen):", 9));
         var moodBars = new[] { ("Energie", Color.FromArgb(0x1D, 0xB9, 0x54)), ("Hunger", Pink), ("Neugier", Blue), ("Vertrauen", Color.FromArgb(0xF5, 0xA6, 0x23)) }
             .Select(m => MoodBar(m.Item1, m.Item2)).ToArray();
@@ -159,7 +165,9 @@ internal sealed class SettingsForm : Form
             + "• Klicks und Mausrad werden nur als „passiert gerade“ erkannt. Tastendrücke werden nicht "
             + "mitgelesen – Tippen wird nur daran erkannt, dass eine Eingabe ohne Maus kam.\n"
             + "• Nur das Gedächtnis von V3 wird gespeichert (Plätze, Programmnamen + Minuten, Vertrauen), keine Texte.\n"
-            + "• Crawler hat keinen Internetzugriff.", 9));
+            + "• Crawler hat keinen Internetzugriff.\n"
+            + "• Das eingebaute Sprachmodell ist Gemma 3 4B von Google. Gemma is provided under and subject to the Gemma "
+            + "Terms of Use found at ai.google.dev/gemma/terms.", 9));
 
         col.Controls.Add(Header("Status"));
         var status = Text_(TrayApp.Status, 8.5f);

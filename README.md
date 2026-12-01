@@ -37,15 +37,34 @@ Für alle Spinnen einstellbar: Größe, Tempo, Schild, Markierung der gegriffene
 - Bei Vollbild (Videos, Spiele) und in ausgewählten Apps („Apps ohne Spinnen“) werden sie versteckt.
 - Bildschirm aus → alles pausiert.
 
-## Windows 10 / 11 (aktuelle Version 3.0)
+## Windows 10 / 11 (aktuelle Version 4.0)
 
-`release/Crawler-Windows-3.0.1.exe` herunterladen und starten – keine Installation, .NET ist eingebaut.
+**Download: [GitHub-Release v4.0](../../releases/tag/v4.0)** – `Crawler-Windows-4.0.exe` (2 GB, mit eingebauter KI)
+oder `Crawler-Windows-4.0-ohne-KI.exe` (60 MB, feste Sprüche). Einfach starten – keine Installation, nichts wird
+heruntergeladen oder entpackt. Löschst du die EXE, ist alles weg (bis auf Einstellungen/Gedächtnis in
+`%APPDATA%\Crawler`).
 
 - Beim ersten Start evtl. **„Der Computer wurde durch Windows geschützt“** (EXE nicht signiert):
   *Weitere Informationen → Trotzdem ausführen*.
 - Crawler sitzt im **Infobereich der Taskleiste** (Spinnen-Symbol, evtl. unter ^). Linksklick = Einstellungen,
   Rechtsklick = Spinnen an/aus, Glitch-Skin, Krabbeln, Beenden.
 - Die Spinnen laufen über **alle angeschlossenen Monitore**.
+
+### KI-Gedanken (V3)
+
+In der großen EXE steckt ein kleines Sprachmodell (**Gemma 3 4B**, 3-Bit, 1,9 GB). Es wird direkt aus der EXE
+eingeblendet und mit einer eigenen, in C# geschriebenen Rechen-Engine ausgeführt (AVX2, keine Zusatzprogramme, keine
+Grafikkarte nötig). Bei jedem Ereignis bekommt es einen kurzen Steckbrief – was passiert, Programm und Fenstertitel,
+Uhrzeit, Wörter in der Nähe der Spinne, Laune, Erinnerungen – und formuliert daraus einen Gedanken, z.B.:
+
+> *Katzen? Hoffentlich fallen bald Fliegen.* · *Error? Vielleicht ist er jetzt ein Bug.* ·
+> *Wieder wach! Chrome und Wetter. Hunger. Mensch wo ist er?*
+
+Ein Gedanke dauert ein paar Sekunden im Hintergrund (niedrige Priorität), das Modell braucht ca. 2 GB Arbeitsspeicher.
+Alles bleibt auf dem PC. Ohne AVX2 oder mit ausgeschalteter KI kommen feste Sprüche.
+
+*Gemma is provided under and subject to the Gemma Terms of Use found at
+[ai.google.dev/gemma/terms](https://ai.google.dev/gemma/terms).*
 
 ### Spinnen (PC)
 
@@ -80,9 +99,11 @@ zählen nicht. Die Statuszeile im Einstellungsfenster zeigt, warum gerade etwas 
 ![V3](docs/windows-v3.png)
 
 Quellcode unter `windows/`: `Crawler.Core` (Spinnen, V3-Gehirn, Bildanalyse – plattformunabhängig, SkiaSharp),
+`Crawler.Brain` (Sprachmodell-Engine: GGUF-Leser, Tokenizer, Gemma/Llama/Qwen-Vorwärtslauf, AVX2-Ganzzahl-Kerne),
 `Crawler.Windows` (Overlays pro Monitor, Bildschirmfotos + Windows-OCR, Beobachter, Taskleisten-Symbol,
 Einstellungen), `Crawler.RenderTest` (rendert Testbilder unter Linux). Bauen:
-`dotnet publish windows/Crawler.Windows -c Release`.
+`windows/build-release.sh <gemma-3-4b-it-Q3_K_S.gguf> <ausgabeordner>` (Modell von
+[unsloth/gemma-3-4b-it-GGUF](https://huggingface.co/unsloth/gemma-3-4b-it-GGUF)).
 
 ## Android (eingestellt)
 

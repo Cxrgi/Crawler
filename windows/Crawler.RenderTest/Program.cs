@@ -144,6 +144,20 @@ using (var p = new SKPaint { Style = SKPaintStyle.Stroke, StrokeWidth = 1.5f })
     b.Place(1300, 600, 0);
     Run(s, 3);
     Frame(desk, s, "v3_hello");
+    s.SetAppInfo("chrome", 42, 30, "Spinnen im Alltag – Wikipedia – Google Chrome");
+    s.SetWords(new List<SeenWord> { new(new SKRect(a.X + 10, a.Y, a.X + 60, a.Y + 20), "Spinnentiere"), new(new SKRect(a.X - 80, a.Y + 30, a.X - 20, a.Y + 50), "Seide") });
+    Console.WriteLine("---- Steckbrief für die KI ----\n" + AiContext.Build(a, "caught", null, s.World) + "\n------");
+    var asked = new List<string>();
+    int lastSeq = 0;
+    s.World.AiRequest = (sp, seq, text) => { asked.Add(text); lastSeq = seq; return true; };
+    s.World.Thoughts = true;
+    Run(s, 7);
+    a.OnTap(a.X, a.Y); // tot stellen → Gedanke anfragen
+    Console.WriteLine($"KI-Anfragen nach Klick: {asked.Count}" + (asked.Count > 0 ? "\n" + asked[^1].Split('\n')[0] : ""));
+    a.AiThought(lastSeq, "Ich bin tot. Wirklich. Geh weiter.");
+    Run(s, 0.5f);
+    Frame(desk, s, "v3_ai_bubble");
+    s.World.AiRequest = null;
     // Wörter in der Nähe (wie von der Texterkennung)
     s.SetWords(new List<SeenWord> { new(new SKRect(950, 480, 1000, 500), "Error"), new(new SKRect(1330, 560, 1360, 580), "lol") });
     Run(s, 1.2f);

@@ -21,6 +21,7 @@ public sealed class Settings
     public bool GlitchSkin { get; set; }
     public bool Thoughts { get; set; }
     public int V3Count { get; set; } = 1;
+    public bool AiThoughts { get; set; } = true;
 
     public static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Crawler");
     static string FilePath => Path.Combine(Dir, "settings.json");

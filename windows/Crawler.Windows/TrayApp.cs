@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Crawler.Brain;
 using Crawler.Core;
 using Microsoft.Win32;
 using SkiaSharp;
@@ -18,6 +19,7 @@ internal sealed class TrayApp : ApplicationContext
     readonly Engine engine;
     readonly Seer seer;
     readonly Watcher watcher;
+    Thinker thinker;
     readonly System.Windows.Forms.Timer housekeeping;
     readonly float density;
     readonly HashSet<IntPtr> ownWindows = new();
@@ -220,6 +222,7 @@ internal sealed class TrayApp : ApplicationContext
         });
         engine.RequestFull();
         Autostart.Set(s.Autostart);
+        UpdateThinker();
         UpdateVisibility();
         RebuildMenu();
         seer.Trigger();
@@ -239,12 +242,12 @@ internal sealed class TrayApp : ApplicationContext
             var now = DateTime.Now;
             double minutes = (now - appTick).TotalMinutes;
             appTick = now;
-            string app = watcher.ForegroundProcess;
+            string app = watcher.ForegroundProcess, title = watcher.ForegroundTitle;
             float inApp = watcher.MinutesInApp, rate = watcher.TypingRate;
             bool active = engine.Visible;
             engine.Post(s =>
             {
-                s.SetAppInfo(app, inApp, rate);
+                s.SetAppInfo(app, inApp, rate, title);
                 if (active && s.HasSmart && minutes < 1) s.World.Memory.AddAppTime(app, minutes);
             }, quiet: true);
             if (app != lastApp) lastApp = app;
@@ -253,7 +256,7 @@ internal sealed class TrayApp : ApplicationContext
         string vis = engine.Visible ? "" : " · versteckt" + (sessionLocked ? " (PC gesperrt)" : "");
         if (!string.IsNullOrEmpty(hiddenReason)) vis += " · " + hiddenReason;
         if (!settings.Enabled) vis = " · Krabbeln aus";
-        Status = statusCore + vis;
+        Status = statusCore + vis + "\nKI-Gedanken: " + AiStatus;
     }
 
     string statusCore = "";
@@ -274,6 +277,49 @@ internal sealed class TrayApp : ApplicationContext
             if (o.Words != null) s.SetWords(o.Words);
             if (o.Lum != null) s.World.SetLuminance(o.Lum, o.LumCols, o.LumRows, o.LumCell);
         });
+    }
+
+    // ------------------------------------------------------------ KI-Gedanken
+    string AiStatus => !settings.Thoughts ? "aus (Gedankenblasen aus)" : !settings.AiThoughts ? "aus (feste Sprüche)"
+        : !settings.Active.Contains(5) ? "aus (nur V3 denkt)" : thinker?.Status ?? "aus";
+
+    /// <summary>
+    /// Startet das Sprachmodell nur, wenn es gebraucht wird (Gedankenblasen + KI an + V3 aktiv).
+    /// Das Modell steckt in der EXE und wird von dort eingeblendet – nichts wird entpackt.
+    /// </summary>
+    void UpdateThinker()
+    {
+        bool want = settings.Thoughts && settings.AiThoughts && settings.Active.Contains(5);
+        if (want && thinker == null)
+        {
+            thinker = new Thinker(AiContext.System, FindModel);
+            thinker.Done += (tag, text) =>
+            {
+                var clean = AiContext.Clean(text);
+                var (spider, seq) = ((Spider, int))tag;
+                engine.Post(s => spider.AiThought(seq, clean));
+            };
+            var t = thinker;
+            engine.Post(s => s.World.AiRequest = (spider, seq, text) => t.Request((spider, seq), text));
+        }
+        else if (!want && thinker != null)
+        {
+            var old = thinker;
+            thinker = null;
+            engine.Post(s => s.World.AiRequest = null);
+            Task.Run(() => old.Dispose());
+        }
+    }
+
+    static (string, long, long)? FindModel()
+    {
+        var exe = Environment.ProcessPath;
+        var inExe = exe == null ? null : Thinker.FindAppended(exe);
+        if (inExe != null) return inExe;
+        // zum Entwickeln: Modelldatei neben der EXE
+        var dir = Path.GetDirectoryName(exe ?? "") ?? "";
+        var file = Directory.Exists(dir) ? Directory.GetFiles(dir, "*.gguf").FirstOrDefault() : null;
+        return file == null ? null : (file, 0L, new FileInfo(file).Length);
     }
 
     // ------------------------------------------------------------ Gedächtnis
@@ -430,6 +476,7 @@ internal sealed class TrayApp : ApplicationContext
         tray.Dispose();
         watcher.Dispose();
         seer.Dispose();
+        thinker?.Dispose();
         engine.Dispose();
         foreach (var s in screens) s.Window.Dispose();
         form?.Close();
