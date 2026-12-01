@@ -1,0 +1,53 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'dev.crawler.pet'
+    compileSdk 37
+
+    defaultConfig {
+        applicationId 'dev.crawler.pet'
+        minSdk 28
+        targetSdk 37
+        versionCode 3
+        versionName '2.1'
+    }
+
+    signingConfigs {
+        release {
+            storeFile file('crawler-release.jks')
+            storePassword 'crawler02'
+            keyAlias 'crawler'
+            keyPassword 'crawler02'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+            signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+android {
+    testOptions {
+        unitTests {
+            includeAndroidResources = true
+        }
+    }
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.18.1'
+}
+dependencies { testImplementation "androidx.test:core:1.7.0" }
