@@ -209,8 +209,18 @@ using (var p = new SKPaint { Style = SKPaintStyle.Stroke, StrokeWidth = 1.5f })
         c.DrawBitmap(desk, 0, 0);
         c.DrawBitmap(desk2, W, 200);
     }
-    int n = 0;
-    Run(s, 40, i => { if (i % 400 == 0) Frame(big, s, $"dual_{n++:00}"); });
+    int n = 0, crossings = 0;
+    var side = s.World.Spiders.Select(sp => sp.X < W).ToArray();
+    Run(s, 120, i =>
+    {
+        if (i % 1200 == 0) Frame(big, s, $"dual_{n++:00}");
+        for (int k = 0; k < side.Length; k++)
+        {
+            bool now = s.World.Spiders[k].X < W;
+            if (now != side[k]) { crossings++; side[k] = now; }
+        }
+    });
+    Console.WriteLine($"Monitorwechsel in 120 s: {crossings}");
     // Teil-Neuzeichnen pro Monitor
     using var l1 = new SKBitmap(W, H);
     using var l2 = new SKBitmap(W2, H2);

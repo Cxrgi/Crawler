@@ -80,11 +80,20 @@ public sealed class World
         Areas = new List<SKRect> { new(0, 0, w, h) };
     }
 
+    /// <summary>
+    /// Liegt (x,y) mit Abstand <paramref name="margin"/> zu allen *Außen*rändern auf den Monitoren?
+    /// An einer Naht zwischen zwei Monitoren gilt kein Abstand – dort darf sie einfach rüber.
+    /// </summary>
     public bool Inside(float x, float y, float margin)
     {
+        return Covered(x, y) && Covered(x - margin, y) && Covered(x + margin, y)
+               && Covered(x, y - margin) && Covered(x, y + margin);
+    }
+
+    bool Covered(float x, float y)
+    {
         foreach (var a in Areas)
-            if (x >= a.Left + margin && x <= a.Right - margin && y >= a.Top + margin && y <= a.Bottom - margin)
-                return true;
+            if (x >= a.Left && x <= a.Right && y >= a.Top && y <= a.Bottom) return true;
         return false;
     }
 
@@ -107,13 +116,57 @@ public sealed class World
         return best;
     }
 
-    /// <summary>Schiebt (x,y) auf den nächsten begehbaren Punkt (mit Abstand zum Rand).</summary>
+    /// <summary>Schiebt (x,y) auf den nächsten begehbaren Punkt (Abstand nur zu Außenrändern).</summary>
     public void ClampInto(ref float x, ref float y, float margin)
     {
-        if (Inside(x, y, margin)) return;
-        var a = AreaAt(x, y);
-        x = Spider.Clamp(x, a.Left + margin, a.Right - margin);
-        y = Spider.Clamp(y, a.Top + margin, a.Bottom - margin);
+        if (Areas.Count == 0 || Inside(x, y, margin)) return;
+        float bx = x, by = y, bd = float.MaxValue;
+        bool found = false;
+        foreach (var a in Areas)
+        {
+            // nur an Kanten einrücken, an denen kein anderer Monitor anschließt
+            float l = a.Left + (Shared(a, 0) ? 0 : margin), r = a.Right - (Shared(a, 1) ? 0 : margin);
+            float t = a.Top + (Shared(a, 2) ? 0 : margin), b = a.Bottom - (Shared(a, 3) ? 0 : margin);
+            float cx = Spider.Clamp(x, l, r), cy = Spider.Clamp(y, t, b);
+            if (!Inside(cx, cy, margin))
+            {
+                // Naht nur teilweise geteilt: dann doch ganz einrücken
+                cx = Spider.Clamp(x, a.Left + margin, a.Right - margin);
+                cy = Spider.Clamp(y, a.Top + margin, a.Bottom - margin);
+            }
+            float d = (cx - x) * (cx - x) + (cy - y) * (cy - y);
+            if (d < bd)
+            {
+                bd = d;
+                bx = cx;
+                by = cy;
+                found = true;
+            }
+        }
+        if (found)
+        {
+            x = bx;
+            y = by;
+        }
+    }
+
+    /// <summary>Grenzt an Kante (0 links, 1 rechts, 2 oben, 3 unten) ein anderer Monitor an?</summary>
+    bool Shared(SKRect a, int edge)
+    {
+        foreach (var o in Areas)
+        {
+            if (o == a) continue;
+            bool overlapY = Math.Min(a.Bottom, o.Bottom) - Math.Max(a.Top, o.Top) > 0;
+            bool overlapX = Math.Min(a.Right, o.Right) - Math.Max(a.Left, o.Left) > 0;
+            switch (edge)
+            {
+                case 0 when overlapY && Math.Abs(o.Right - a.Left) <= 2: return true;
+                case 1 when overlapY && Math.Abs(o.Left - a.Right) <= 2: return true;
+                case 2 when overlapX && Math.Abs(o.Bottom - a.Top) <= 2: return true;
+                case 3 when overlapX && Math.Abs(o.Top - a.Bottom) <= 2: return true;
+            }
+        }
+        return false;
     }
 
     // ------------------------------------------------------------ Helligkeit (Shade)

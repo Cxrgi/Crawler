@@ -39,7 +39,7 @@ Für alle Spinnen einstellbar: Größe, Tempo, Schild, Markierung der gegriffene
 
 ## Windows 10 / 11 (aktuelle Version 3.0)
 
-`release/Crawler-Windows-3.0.exe` herunterladen und starten – keine Installation, .NET ist eingebaut.
+`release/Crawler-Windows-3.0.1.exe` herunterladen und starten – keine Installation, .NET ist eingebaut.
 
 - Beim ersten Start evtl. **„Der Computer wurde durch Windows geschützt“** (EXE nicht signiert):
   *Weitere Informationen → Trotzdem ausführen*.
