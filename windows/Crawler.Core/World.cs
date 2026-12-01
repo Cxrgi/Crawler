@@ -38,7 +38,9 @@ public sealed class World
     public string ForegroundApp = "";
     public string WindowTitle = "";
     /// <summary>KI-Gedanken: nimmt eine Anfrage an (Spinne, Text für das Modell). null = keine KI.</summary>
-    public Func<Spider, int, string, bool> AiRequest;
+    public Func<AiTicket, string, bool> AiRequest;
+    /// <summary>Die Augen sind da und erlaubt: V3 darf ab und zu auf den Bildschirm schauen.</summary>
+    public Func<bool> CanSee;
     public float AppMinutes;
     public float TypingRate; // Tippereignisse pro Minute (grob)
 

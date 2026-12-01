@@ -6,3 +6,4 @@ local.properties
 .idea/
 windows/**/bin/
 windows/**/obj/
+windows/Crawler.RenderTest/frames/

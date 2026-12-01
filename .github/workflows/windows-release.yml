@@ -1,5 +1,5 @@
-# Baut Crawler für Windows (mit eingebautem Sprachmodell) und hängt die EXEs an ein GitHub-Release.
-# Start: auf GitHub ein Release veröffentlichen (Tag z.B. v4.0) – die Dateien kommen nach ca. 10 Min.
+# Baut Crawler für Windows (mit eingebautem Sprachmodell) und hängt die EXEs und die Augen-Datei an ein GitHub-Release.
+# Start: auf GitHub ein Release veröffentlichen (Tag z.B. v5.0) – die Dateien kommen nach ca. 10 Min.
 # dazu. Alternativ einen Tag "v<Version>" pushen oder von Hand unter Actions → "Windows-Release".
 name: Windows-Release
 
@@ -23,6 +23,8 @@ jobs:
     env:
       MODEL_URL: https://huggingface.co/unsloth/gemma-3-4b-it-GGUF/resolve/5a3566e716d80f709ed7b79817eaf7733d2a1fce/gemma-3-4b-it-Q3_K_S.gguf
       MODEL_SHA256: 52e835a8a7ec040f18eafd53582957627d973af1555fc4fb6cc2d15a58076ede
+      EYES_URL: https://huggingface.co/unsloth/gemma-3-4b-it-GGUF/resolve/5a3566e716d80f709ed7b79817eaf7733d2a1fce/mmproj-F16.gguf
+      EYES_SHA256: 731199e016ec5f227b8293fef839899472e0ee4c51adf5f9e5cb66f6558fa142
     steps:
       - uses: actions/checkout@v4
 
@@ -35,8 +37,15 @@ jobs:
           curl -L --fail --retry 3 -o model.gguf "$MODEL_URL"
           echo "$MODEL_SHA256  model.gguf" | sha256sum -c
 
+      - name: Augen laden (Gemma 3 Bildmodell, eigene Datei – GitHub erlaubt max. 2 GB pro Datei)
+        run: |
+          curl -L --fail --retry 3 -o eyes.gguf "$EYES_URL"
+          echo "$EYES_SHA256  eyes.gguf" | sha256sum -c
+
       - name: Bauen
-        run: windows/build-release.sh "$PWD/model.gguf" "$PWD/out"
+        run: |
+          windows/build-release.sh "$PWD/model.gguf" "$PWD/out"
+          mv eyes.gguf out/Crawler-Augen.gguf
 
       - name: Release veröffentlichen
         env:
@@ -49,8 +58,8 @@ jobs:
           ls -la out
           if gh release view "$TAG" >/dev/null 2>&1; then
             # Release gibt es schon (von Hand angelegt): nur die Dateien anhängen
-            gh release upload "$TAG" "out/Crawler-Windows-$VER.exe" "out/Crawler-Windows-$VER-ohne-KI.exe" --clobber
+            gh release upload "$TAG" "out/Crawler-Windows-$VER.exe" "out/Crawler-Augen.gguf" "out/Crawler-Windows-$VER-ohne-KI.exe" --clobber
           else
-            gh release create "$TAG" "out/Crawler-Windows-$VER.exe" "out/Crawler-Windows-$VER-ohne-KI.exe" \
-              --target "$GITHUB_SHA" --prerelease --title "Crawler $VER – KI-Gedanken" --notes-file windows/release-notes.md
+            gh release create "$TAG" "out/Crawler-Windows-$VER.exe" "out/Crawler-Augen.gguf" "out/Crawler-Windows-$VER-ohne-KI.exe" \
+              --target "$GITHUB_SHA" --prerelease --title "Crawler $VER – Augen" --notes-file windows/release-notes.md
           fi

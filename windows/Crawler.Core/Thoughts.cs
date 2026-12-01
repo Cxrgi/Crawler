@@ -160,7 +160,7 @@ public sealed class Thoughts
         if (today >= 120) opts.Add($"Heute schon {(int)(today / 60)} Stunden {name}. Respekt.");
         var top = mem.TopApp();
         if (top != null && top == app && mem.AppMinutes[top] > 300) opts.Add($"{Friendly(top)} ist echt dein Ding, oder?");
-        if (s.Hunger > 60) opts.Add(Pick("Ich hab Hunger…", "Ist hier irgendwo eine Fliege?", "Mein Magen knurrt."));
+        if (s.Hunger > 80) opts.Add(Pick("Ich hab Hunger…", "Ist hier irgendwo eine Fliege?", "Mein Magen knurrt."));
         if (s.Energy < 35) opts.Add(Pick("*gähn*", "Ich bin müde.", "Gleich schlaf ich ein."));
         if (s.Curiosity > 75) opts.Add(Pick("Was ist da drüben?", "Ich will alles sehen!"));
         if (s.Curiosity < 20) opts.Add(Pick("Langweilig…", "Mach mal was Spannendes."));

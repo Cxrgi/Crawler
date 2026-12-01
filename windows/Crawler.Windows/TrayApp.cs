@@ -281,7 +281,9 @@ internal sealed class TrayApp : ApplicationContext
 
     // ------------------------------------------------------------ KI-Gedanken
     string AiStatus => !settings.Thoughts ? "aus (Gedankenblasen aus)" : !settings.AiThoughts ? "aus (feste Sprüche)"
-        : !settings.Active.Contains(5) ? "aus (nur V3 denkt)" : thinker?.Status ?? "aus";
+        : !settings.Active.Contains(5) ? "aus (nur V3 denkt)"
+        : thinker == null ? "aus" : thinker.Status + "\nAugen: " + (!settings.Eyes ? "aus" : thinker.EyesStatus
+            + (thinker.LastSeen is { } seen ? " · zuletzt gesehen: " + (seen.Length > 90 ? seen[..90] + " …" : seen) : ""));
 
     /// <summary>
     /// Startet das Sprachmodell nur, wenn es gebraucht wird (Gedankenblasen + KI an + V3 aktiv).
@@ -292,21 +294,42 @@ internal sealed class TrayApp : ApplicationContext
         bool want = settings.Thoughts && settings.AiThoughts && settings.Active.Contains(5);
         if (want && thinker == null)
         {
-            thinker = new Thinker(AiContext.System, FindModel);
+            thinker = new Thinker(AiContext.System, FindModel, FindEyes);
             thinker.Done += (tag, text) =>
             {
-                var clean = AiContext.Clean(text);
-                var (spider, seq) = ((Spider, int))tag;
-                engine.Post(s => spider.AiThought(seq, clean));
+                var ticket = (AiTicket)tag;
+                engine.Post(s => ticket.Spider.AiThought(ticket.Seq, text));
             };
             var t = thinker;
-            engine.Post(s => s.World.AiRequest = (spider, seq, text) => t.Request((spider, seq), text));
+            var st = settings;
+            engine.Post(s =>
+            {
+                var w = s.World;
+                // auf Akku wird nicht hingeschaut (ein Blick rechnet einige Sekunden auf allen Kernen)
+                w.CanSee = () => t.CanSee && st.Eyes && SystemInformation.PowerStatus.PowerLineStatus != PowerLineStatus.Offline;
+                w.AiRequest = (ticket, text) =>
+                {
+                    Func<byte[]> look = null;
+                    if (ticket.Look)
+                    {
+                        // nur wenn erlaubt und kein privates Fenster vorne ist
+                        if (!st.Eyes || !Look.Allowed(w.WindowTitle)) return false;
+                        int x = (int)(ticket.Spider.X + w.OffX), y = (int)(ticket.Spider.Y + w.OffY);
+                        look = () => Look.Snap(x, y, Thinker.ImageSize);
+                    }
+                    return t.Request(ticket, text, raw => AiContext.Accept(raw, ticket), look);
+                };
+            });
         }
         else if (!want && thinker != null)
         {
             var old = thinker;
             thinker = null;
-            engine.Post(s => s.World.AiRequest = null);
+            engine.Post(s =>
+            {
+                s.World.AiRequest = null;
+                s.World.CanSee = null;
+            });
             Task.Run(() => old.Dispose());
         }
     }
@@ -317,9 +340,27 @@ internal sealed class TrayApp : ApplicationContext
         var inExe = exe == null ? null : Thinker.FindAppended(exe);
         if (inExe != null) return inExe;
         // zum Entwickeln: Modelldatei neben der EXE
-        var dir = Path.GetDirectoryName(exe ?? "") ?? "";
-        var file = Directory.Exists(dir) ? Directory.GetFiles(dir, "*.gguf").FirstOrDefault() : null;
+        var file = GgufNextToExe().FirstOrDefault(f => !IsEyes(f));
         return file == null ? null : (file, 0L, new FileInfo(file).Length);
+    }
+
+    /// <summary>Die Augen (Bildmodell) liegen als eigene Datei neben der EXE: Crawler-Augen.gguf.</summary>
+    static (string, long, long)? FindEyes()
+    {
+        var file = GgufNextToExe().Where(IsEyes).OrderByDescending(f => Path.GetFileName(f).StartsWith("Crawler-Augen", StringComparison.OrdinalIgnoreCase)).FirstOrDefault();
+        return file == null ? null : (file, 0L, new FileInfo(file).Length);
+    }
+
+    static bool IsEyes(string f)
+    {
+        var n = Path.GetFileName(f);
+        return n.Contains("augen", StringComparison.OrdinalIgnoreCase) || n.Contains("mmproj", StringComparison.OrdinalIgnoreCase);
+    }
+
+    static string[] GgufNextToExe()
+    {
+        var dir = Path.GetDirectoryName(Environment.ProcessPath ?? "") ?? "";
+        return Directory.Exists(dir) ? Directory.GetFiles(dir, "*.gguf") : Array.Empty<string>();
     }
 
     // ------------------------------------------------------------ Gedächtnis

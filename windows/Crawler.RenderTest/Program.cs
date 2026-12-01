@@ -149,7 +149,7 @@ using (var p = new SKPaint { Style = SKPaintStyle.Stroke, StrokeWidth = 1.5f })
     Console.WriteLine("---- Steckbrief für die KI ----\n" + AiContext.Build(a, "caught", null, s.World) + "\n------");
     var asked = new List<string>();
     int lastSeq = 0;
-    s.World.AiRequest = (sp, seq, text) => { asked.Add(text); lastSeq = seq; return true; };
+    s.World.AiRequest = (ticket, text) => { asked.Add(text); lastSeq = ticket.Seq; return true; };
     s.World.Thoughts = true;
     Run(s, 7);
     a.OnTap(a.X, a.Y); // tot stellen → Gedanke anfragen
@@ -157,6 +157,21 @@ using (var p = new SKPaint { Style = SKPaintStyle.Stroke, StrokeWidth = 1.5f })
     a.AiThought(lastSeq, "Ich bin tot. Wirklich. Geh weiter.");
     Run(s, 0.5f);
     Frame(desk, s, "v3_ai_bubble");
+    // Augen: mit CanSee kommt nach spätestens ein paar Minuten eine Anfrage zum Hinschauen
+    int looks = 0, plain = 0;
+    s.World.CanSee = () => true;
+    s.World.AiRequest = (ticket, text) =>
+    {
+        if (ticket.Look) { looks++; if (looks == 1) Console.WriteLine("Hinschau-Steckbrief:\n" + text); }
+        else plain++;
+        a.AiThought(ticket.Seq, ticket.Look ? "Division durch Null? Was für ein Drama." : "Hm.");
+        return true;
+    };
+    a.Energy = 90; a.Hunger = 10;
+    Run(s, 420);
+    Console.WriteLine($"In 7 Minuten: {looks}× hingeschaut, {plain}× normal nachgedacht");
+    if (looks < 1 || looks > 3) throw new Exception("Hinschauen kommt nicht im erwarteten Takt");
+    s.World.CanSee = null;
     s.World.AiRequest = null;
     // Wörter in der Nähe (wie von der Texterkennung)
     s.SetWords(new List<SeenWord> { new(new SKRect(950, 480, 1000, 500), "Error"), new(new SKRect(1330, 560, 1360, 580), "lol") });
