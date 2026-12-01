@@ -295,12 +295,11 @@ internal sealed class TrayApp : ApplicationContext
             thinker = new Thinker(AiContext.System, FindModel);
             thinker.Done += (tag, text) =>
             {
-                var clean = AiContext.Clean(text);
-                var (spider, seq) = ((Spider, int))tag;
-                engine.Post(s => spider.AiThought(seq, clean));
+                var ticket = (AiTicket)tag;
+                engine.Post(s => ticket.Spider.AiThought(ticket.Seq, text));
             };
             var t = thinker;
-            engine.Post(s => s.World.AiRequest = (spider, seq, text) => t.Request((spider, seq), text));
+            engine.Post(s => s.World.AiRequest = (ticket, text) => t.Request(ticket, text, raw => AiContext.Accept(raw, ticket)));
         }
         else if (!want && thinker != null)
         {

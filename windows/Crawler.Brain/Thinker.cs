@@ -12,7 +12,7 @@ public sealed class Thinker : IDisposable
     readonly Thread thread;
     readonly AutoResetEvent signal = new(false);
     readonly object gate = new();
-    (object tag, string user)? pending;
+    (object tag, string user, Func<string, string> accept)? pending;
     volatile bool stop;
     Model model;
     Gguf gguf;
@@ -32,10 +32,10 @@ public sealed class Thinker : IDisposable
     }
 
     /// <summary>Neue Anfrage. Eine noch wartende ältere wird ersetzt.</summary>
-    public bool Request(object tag, string user)
+    public bool Request(object tag, string user, Func<string, string> accept = null)
     {
         if (!Ready) return false;
-        lock (gate) pending = (tag, user);
+        lock (gate) pending = (tag, user, accept);
         signal.Set();
         return true;
     }
@@ -72,7 +72,7 @@ public sealed class Thinker : IDisposable
         while (!stop)
         {
             signal.WaitOne();
-            (object tag, string user)? job;
+            (object tag, string user, Func<string, string> accept)? job;
             lock (gate)
             {
                 job = pending;
@@ -83,8 +83,15 @@ public sealed class Thinker : IDisposable
             try
             {
                 var t0 = DateTime.Now;
-                text = model.Generate(model.Chat(system, job.Value.user), 36, 0.9f, 0.92f, rnd,
-                    cancel: () => stop, stopAt: s => s.Contains('\n'));
+                var prompt = model.Chat(system, job.Value.user);
+                // passt die Antwort nicht (Wiederholung, Thema verfehlt): einmal neu würfeln
+                foreach (float temp in new[] { 0.9f, 1.1f })
+                {
+                    var raw = model.Generate(prompt, 36, temp, 0.92f, rnd, cancel: () => stop, stopAt: s => s.Contains('\n'));
+                    text = job.Value.accept == null ? raw : job.Value.accept(raw);
+                    if (text != null || stop) break;
+                    lock (gate) if (pending != null) break; // inzwischen ist Neues passiert
+                }
                 LastSeconds = (DateTime.Now - t0).TotalSeconds;
                 Status = $"bereit ({gguf.MetaStr("general.name")}, letzter Gedanke {LastSeconds:0.0} s)";
             }

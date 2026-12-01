@@ -149,7 +149,7 @@ using (var p = new SKPaint { Style = SKPaintStyle.Stroke, StrokeWidth = 1.5f })
     Console.WriteLine("---- Steckbrief für die KI ----\n" + AiContext.Build(a, "caught", null, s.World) + "\n------");
     var asked = new List<string>();
     int lastSeq = 0;
-    s.World.AiRequest = (sp, seq, text) => { asked.Add(text); lastSeq = seq; return true; };
+    s.World.AiRequest = (ticket, text) => { asked.Add(text); lastSeq = ticket.Seq; return true; };
     s.World.Thoughts = true;
     Run(s, 7);
     a.OnTap(a.X, a.Y); // tot stellen → Gedanke anfragen

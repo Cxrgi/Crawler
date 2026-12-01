@@ -37,10 +37,10 @@ Für alle Spinnen einstellbar: Größe, Tempo, Schild, Markierung der gegriffene
 - Bei Vollbild (Videos, Spiele) und in ausgewählten Apps („Apps ohne Spinnen“) werden sie versteckt.
 - Bildschirm aus → alles pausiert.
 
-## Windows 10 / 11 (aktuelle Version 4.0)
+## Windows 10 / 11 (aktuelle Version 4.1)
 
-**Download: [GitHub-Release v4.0](../../releases/tag/v4.0)** – `Crawler-Windows-4.0.exe` (2 GB, mit eingebauter KI)
-oder `Crawler-Windows-4.0-ohne-KI.exe` (60 MB, feste Sprüche). Einfach starten – keine Installation, nichts wird
+**Download: [GitHub-Releases](../../releases)** – `Crawler-Windows-<Version>.exe` (2 GB, mit eingebauter KI)
+oder `Crawler-Windows-<Version>-ohne-KI.exe` (60 MB, feste Sprüche). Einfach starten – keine Installation, nichts wird
 heruntergeladen oder entpackt. Löschst du die EXE, ist alles weg (bis auf Einstellungen/Gedächtnis in
 `%APPDATA%\Crawler`).
 

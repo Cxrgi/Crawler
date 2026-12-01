@@ -4,6 +4,51 @@ using Crawler.Brain;
 // Aufruf: tok <gguf> <text>        → Token-IDs
 //         gen <gguf> <system> <user> [greedy]
 var mode = args[0];
+if (mode == "session")
+{
+    // simulierte Sitzung mit echtem App-Code (Kontext, Themen, Filter) und eingebautem Modell
+    var where = Thinker.FindAppended(args[1]);
+    using var th = new Thinker(Crawler.Core.AiContext.System, () => where);
+    while (!th.Ready) Thread.Sleep(200);
+    var scene = new Crawler.Core.Scene(1f);
+    scene.SetSize(1920, 1080);
+    scene.SetLook(100, 100, true, true, false, true);
+    scene.SetActive(new[] { 5 });
+    var sp = scene.World.Spiders[0];
+    var rnd = new Random(5);
+    var apps = new[] { ("chrome", "Spinnen im Alltag – Wikipedia"), ("chrome", "Lo-Fi Beats zum Lernen - YouTube"), ("discord", "#allgemein | Zockerbude"),
+        ("code", "main.py – projekt"), ("winword", "Bewerbung_Anschreiben.docx"), ("steam", "Steam – Bibliothek"), ("spotify", "Spotify – Daily Mix 2"),
+        ("explorer", "Downloads"), ("excel", "Haushaltsbuch 2026.xlsx"), ("javaw", "Minecraft 1.22") };
+    var evs = new[] { "idle", "idle", "idle", "idle", "idle", "idle", "pet", "caught", "scared", "monitor", "typing", "ride", "leap", "notify" };
+    var food = new System.Text.RegularExpressions.Regex("(hunger|hungrig|essen|fress|fliege|snack|futter|lecker|popcorn|schmeck|pizza|magen|käse|mücke)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    int nFood = 0, n = 0, fallback = 0;
+    var done = new ManualResetEvent(false);
+    string answer = null;
+    th.Done += (_, t) => { answer = t; done.Set(); };
+    for (int i = 0; i < 24; i++)
+    {
+        var (app, title) = apps[rnd.Next(apps.Length)];
+        scene.SetAppInfo(app, rnd.Next(1, 180), 20, title);
+        scene.SetWords(title.Split(' ', '–', '-', '|').Where(w => w.Length > 2).Select((w, k) => new Crawler.Core.SeenWord(new SkiaSharp.SKRect(sp.X + 20 * k, sp.Y, sp.X + 20 * k + 15, sp.Y + 10), w)).ToList());
+        sp.Energy = rnd.Next(20, 95); sp.Hunger = rnd.Next(25, 90); sp.Curiosity = rnd.Next(20, 90);
+        var ev = evs[rnd.Next(evs.Length)];
+        var ticket = new Crawler.Core.AiTicket(sp, i, Crawler.Core.AiContext.FoodAllowed(sp, ev), sp.AiRecent.ToArray());
+        var text = Crawler.Core.AiContext.Build(sp, ev, null, scene.World);
+        done.Reset();
+        th.Request(ticket, text, raw => Crawler.Core.AiContext.Accept(raw, ticket));
+        done.WaitOne(120000);
+        n++;
+        if (answer == null) fallback++;
+        else
+        {
+            sp.AiRecent.Add(answer);
+            if (food.IsMatch(answer)) nFood++;
+        }
+        Console.WriteLine($"{(answer != null && food.IsMatch(answer) ? "🍔" : "  ")} [{th.LastSeconds,4:0.0}s] {app,-8} H{sp.Hunger,2:0} {ev,-8} → {answer ?? "(fester Spruch)"}");
+    }
+    Console.WriteLine($"Essen: {nFood}/{n}, feste Sprüche statt KI: {fallback}");
+    return;
+}
 if (mode == "bench")
 {
     using var gb = new Gguf(args[1]);

@@ -6,6 +6,8 @@
 
 Einfach starten, keine Installation. Es wird nichts heruntergeladen oder entpackt – das Modell wird direkt aus der EXE gelesen. Beim ersten Start evtl. „Der Computer wurde durch Windows geschützt“ → *Weitere Informationen → Trotzdem ausführen*.
 
+**Neu in 4.1:** Die KI-Gedanken sind abwechslungsreicher und reden nicht mehr dauernd übers Essen – sie wechseln das Thema (Fenstertitel, Programm, Wörter, Uhrzeit, dein Mensch, sie selbst), merken sich ihre letzten Gedanken und würfeln neu, wenn sich etwas wiederholt.
+
 **Neu seit 3.0**
 - KI-Gedanken für V3 (Einstellungen → „V3 Smart“ → Gedankenblasen + KI). Ein Gedanke dauert ein paar Sekunden im Hintergrund, ca. 2 GB Arbeitsspeicher, Prozessor mit AVX2 nötig.
 - Spinnen können zwischen Monitoren wechseln.

@@ -747,6 +747,9 @@ public sealed partial class Spider
     // ------------------------------------------------------------ Gedanken
     long aiPendingSince;
     int aiSeq;
+    /// <summary>Letzte KI-Gedanken und Themen (gegen Wiederholungen).</summary>
+    public readonly List<string> AiRecent = new();
+    public readonly List<string> AiTopics = new();
 
     void Think_(string ev, string arg = null)
     {
@@ -759,7 +762,8 @@ public sealed partial class Spider
         bool pending = w.Now - aiPendingSince <= 15000;
         if (w.AiRequest != null && (!pending || !idle))
         {
-            if (w.AiRequest(this, ++aiSeq, AiContext.Build(this, ev, arg, w)))
+            var ticket = new AiTicket(this, ++aiSeq, AiContext.FoodAllowed(this, ev), AiRecent.ToArray());
+            if (w.AiRequest(ticket, AiContext.Build(this, ev, arg, w)))
             {
                 aiPendingSince = w.Now;
                 if (!idle) thoughtCooldown = 6f; // Nachdenken blockiert keine echten Ereignisse
@@ -787,7 +791,12 @@ public sealed partial class Spider
         aiPendingSince = 0;
         if (!w.Thoughts || State == Sleep && fallbackEvent != "sleep") return;
         if (waited > 15000) return; // zu spät, passt nicht mehr
-        if (text != null) ShowThought(text);
+        if (text != null)
+        {
+            ShowThought(text);
+            AiRecent.Add(text);
+            while (AiRecent.Count > 8) AiRecent.RemoveAt(0);
+        }
         else
         {
             var t = w.ThoughtGen.Make(this, fallbackEvent, null);
