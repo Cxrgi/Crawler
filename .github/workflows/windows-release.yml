@@ -1,8 +1,11 @@
-# Baut Crawler für Windows (mit eingebautem Sprachmodell) und veröffentlicht ein GitHub-Release.
-# Start: einen Tag "v<Version>" pushen (z.B. v4.0) – oder von Hand unter Actions → "Windows-Release".
+# Baut Crawler für Windows (mit eingebautem Sprachmodell) und hängt die EXEs an ein GitHub-Release.
+# Start: auf GitHub ein Release veröffentlichen (Tag z.B. v4.0) – die Dateien kommen nach ca. 10 Min.
+# dazu. Alternativ einen Tag "v<Version>" pushen oder von Hand unter Actions → "Windows-Release".
 name: Windows-Release
 
 on:
+  release:
+    types: [published]
   push:
     tags: ['v*']
   workflow_dispatch:
@@ -38,11 +41,16 @@ jobs:
       - name: Release veröffentlichen
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+          TAG: ${{ github.event.release.tag_name || github.event.inputs.tag || github.ref_name }}
         run: |
           VER="${TAG#v}"
           mv out/Crawler-Windows.exe "out/Crawler-Windows-$VER.exe"
           mv out/Crawler-Windows-ohne-KI.exe "out/Crawler-Windows-$VER-ohne-KI.exe"
           ls -la out
-          gh release create "$TAG" "out/Crawler-Windows-$VER.exe" "out/Crawler-Windows-$VER-ohne-KI.exe" \
-            --target "$GITHUB_SHA" --prerelease --title "Crawler $VER – KI-Gedanken" --notes-file windows/release-notes.md
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # Release gibt es schon (von Hand angelegt): nur die Dateien anhängen
+            gh release upload "$TAG" "out/Crawler-Windows-$VER.exe" "out/Crawler-Windows-$VER-ohne-KI.exe" --clobber
+          else
+            gh release create "$TAG" "out/Crawler-Windows-$VER.exe" "out/Crawler-Windows-$VER-ohne-KI.exe" \
+              --target "$GITHUB_SHA" --prerelease --title "Crawler $VER – KI-Gedanken" --notes-file windows/release-notes.md
+          fi
