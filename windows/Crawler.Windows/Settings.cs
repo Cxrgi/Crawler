@@ -18,6 +18,9 @@ public sealed class Settings
     public List<string> Blocked { get; set; } = new();
     public string Favs { get; set; } = DefaultFavs;
     public bool Autostart { get; set; }
+    public bool GlitchSkin { get; set; }
+    public bool Thoughts { get; set; }
+    public int V3Count { get; set; } = 1;
 
     public static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Crawler");
     static string FilePath => Path.Combine(Dir, "settings.json");
@@ -29,7 +32,18 @@ public sealed class Settings
         try
         {
             if (File.Exists(FilePath))
-                return JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new Settings();
+            {
+                var s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new Settings();
+                // früher gab es "V2 Glitch" als eigenes Modell (Nummer 4) – jetzt ist Glitch ein Skin
+                if (s.Active.Remove(4))
+                {
+                    if (!s.Active.Contains(2)) s.Active.Add(2);
+                    s.GlitchSkin = true;
+                    s.Active.Sort();
+                }
+                s.Active.RemoveAll(id => Crawler.Core.SpiderKind.ById(id) == null);
+                return s;
+            }
         }
         catch { }
         return new Settings();

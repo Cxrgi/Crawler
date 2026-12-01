@@ -37,30 +37,58 @@ Für alle Spinnen einstellbar: Größe, Tempo, Schild, Markierung der gegriffene
 - Bei Vollbild (Videos, Spiele) und in ausgewählten Apps („Apps ohne Spinnen“) werden sie versteckt.
 - Bildschirm aus → alles pausiert.
 
-## Windows 10 / 11
+## Windows 10 / 11 (aktuelle Version 3.0)
 
-`release/Crawler-Windows-2.1.exe` herunterladen und starten – keine Installation, .NET ist eingebaut.
+`release/Crawler-Windows-3.0.exe` herunterladen und starten – keine Installation, .NET ist eingebaut.
 
-- Beim ersten Start meldet Windows evtl. **„Der Computer wurde durch Windows geschützt“** (die EXE ist nicht
-  signiert): *Weitere Informationen → Trotzdem ausführen*.
-- Crawler sitzt danach im **Infobereich der Taskleiste** (Spinnen-Symbol, evtl. unter dem Pfeil ^).
-  Linksklick = Einstellungen, Rechtsklick = Spinnen an/aus, Krabbeln, Beenden.
-- Die Spinnen laufen auf dem Hauptbildschirm über allem und halten sich an **Desktop-Icons**, der
-  **Taskleiste**, Buttons/Links/Texten im aktiven Fenster und – in Browsern und Dokumenten – an **einzelnen
-  Wörtern** fest (über UI Automation, die Windows-Bedienungshilfe-Schnittstelle).
-- PC-Gegenstücke zu Android: Klick statt Tippen, Mausrad → Abseilen, Tippen → sie hüpft um den Textcursor,
-  Windows-Benachrichtigung → sie rennt nach unten rechts, Leerlauf → sie schläft.
-- Akku/Leistung: höchstens 60 Bilder/s, nur der Bereich um die Spinnen wird neu gezeichnet, Ruhetakt mit 10 Hz,
-  versteckt bei Vollbild, in ausgewählten Programmen und bei gesperrtem PC.
-- Einstellungen: `%APPDATA%\Crawler\settings.json`, Fehlerprotokoll: `%APPDATA%\Crawler\log.txt`.
+- Beim ersten Start evtl. **„Der Computer wurde durch Windows geschützt“** (EXE nicht signiert):
+  *Weitere Informationen → Trotzdem ausführen*.
+- Crawler sitzt im **Infobereich der Taskleiste** (Spinnen-Symbol, evtl. unter ^). Linksklick = Einstellungen,
+  Rechtsklick = Spinnen an/aus, Glitch-Skin, Krabbeln, Beenden.
+- Die Spinnen laufen über **alle angeschlossenen Monitore**.
 
-![Windows](docs/windows-preview.png)
+### Spinnen (PC)
 
-Quellcode unter `windows/`: `Crawler.Core` (Spinnen, plattformunabhängig, SkiaSharp – derselbe Grafik-Kern wie
-Android), `Crawler.Windows` (Overlay, UI Automation, Taskleisten-Symbol, Einstellungen), `Crawler.RenderTest`
-(rendert Testbilder unter Linux). Bauen: `dotnet publish windows/Crawler.Windows -c Release`.
+| Spinne | Schild | Was sie besonders macht |
+|---|---|---|
+| **Crawler V1** | `CRAWLER/01` | Das Original. |
+| **Crawler V2** | `CRAWLER/02` | V1 + Fäden/Netze, Abseilen beim Scrollen, hüpft beim Tippen über den Text, rennt zu Benachrichtigungen, schläft, Lieblingswörter. |
+| **Crawler V3** | `CRAWLER/03` | **Smart**, ohne Netze/Fäden/Abseilen: plant Wege und springt über Lücken, fährt auf gezogenen Fenstern mit, schleicht/jagt den Mauszeiger, lässt sich streicheln, stellt sich tot, macht beim Tippen höflich Platz, reagiert auf gelesene Wörter, schaut Videos zu, spielt Fangen mit anderen V3s (Anzahl 1–3), hat **Laune** (Energie, Hunger, Neugier) und **Gedächtnis** (Lieblingsplätze, Schlafplatz, Programmzeiten, Vertrauen), optional **Gedankenblasen** (offline). |
+| **Crawler V2 Shade** | `CRAWLER/02 SHADE` | V2, die je nach Hintergrund schwarz oder weiß wird. |
 
-## Installieren (Android)
+**Glitch-Skin** (Schalter für alle Spinnen): Pixel-Körper, Extra-Gelenk, Comic-Glitches und Teleport-Sprünge. Das
+Schild zeigt weiter die normale Version.
+
+![Spinnen](docs/windows-spiders.png)
+
+### Wie sie „sieht“
+
+Statt der Bedienungshilfe-Schnittstelle fotografiert Crawler ein paar Mal pro Sekunde die Monitore ab (die Spinnen
+selbst sind darauf nicht zu sehen) und sucht darin Icons, Buttons und Wörter. In der Nähe der Spinnen liest die in
+Windows eingebaute Texterkennung echte Wörter (für Lieblingswörter und V3-Reaktionen). Alles bleibt im Speicher und
+wird sofort überschrieben; nichts wird gespeichert oder gesendet. Gespeichert wird nur das V3-Gedächtnis
+(`%APPDATA%\Crawler\memory.json`: Plätze, Programmnamen + Minuten, Vertrauen – keine Texte).
+
+![Sehen](docs/windows-vision.png)
+
+### Vollbild
+
+Ein Monitor gilt als „Vollbild“, wenn ein Fenster **ohne Rahmen und Titelleiste** ihn exakt ausfüllt (Spiel,
+Vollbild-Video). Diesen Monitor meiden die Spinnen dann und wechseln auf einen anderen. Maximierte normale Fenster
+zählen nicht. Die Statuszeile im Einstellungsfenster zeigt, warum gerade etwas versteckt ist.
+
+![V3](docs/windows-v3.png)
+
+Quellcode unter `windows/`: `Crawler.Core` (Spinnen, V3-Gehirn, Bildanalyse – plattformunabhängig, SkiaSharp),
+`Crawler.Windows` (Overlays pro Monitor, Bildschirmfotos + Windows-OCR, Beobachter, Taskleisten-Symbol,
+Einstellungen), `Crawler.RenderTest` (rendert Testbilder unter Linux). Bauen:
+`dotnet publish windows/Crawler.Windows -c Release`.
+
+## Android (eingestellt)
+
+Die Android-Version wird vorerst nicht weiterentwickelt. Letzter Stand: `release/Crawler-2.1.apk`.
+
+### Installieren (Android)
 
 1. `release/Crawler-2.1.apk` aufs Handy laden und installieren (Installation aus unbekannten Quellen erlauben).
 2. App **Crawler** öffnen → **Bedienungshilfe einschalten** → „Crawler“ aktivieren.

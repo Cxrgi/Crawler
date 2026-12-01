@@ -6,6 +6,17 @@ namespace Crawler.Core;
 public static class Fonts
 {
     public static readonly SKTypeface MonoBold = Pick();
+    public static readonly SKTypeface Sans = PickSans();
+
+    static SKTypeface PickSans()
+    {
+        foreach (var name in new[] { "Segoe UI", "DejaVu Sans", "Liberation Sans", "Arial" })
+        {
+            var tf = SKTypeface.FromFamilyName(name, SKFontStyle.Normal);
+            if (tf != null && string.Equals(tf.FamilyName, name, StringComparison.OrdinalIgnoreCase)) return tf;
+        }
+        return SKTypeface.Default;
+    }
 
     static SKTypeface Pick()
     {
