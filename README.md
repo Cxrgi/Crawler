@@ -37,7 +37,30 @@ Für alle Spinnen einstellbar: Größe, Tempo, Schild, Markierung der gegriffene
 - Bei Vollbild (Videos, Spiele) und in ausgewählten Apps („Apps ohne Spinnen“) werden sie versteckt.
 - Bildschirm aus → alles pausiert.
 
-## Installieren
+## Windows 10 / 11
+
+`release/Crawler-Windows-2.1.exe` herunterladen und starten – keine Installation, .NET ist eingebaut.
+
+- Beim ersten Start meldet Windows evtl. **„Der Computer wurde durch Windows geschützt“** (die EXE ist nicht
+  signiert): *Weitere Informationen → Trotzdem ausführen*.
+- Crawler sitzt danach im **Infobereich der Taskleiste** (Spinnen-Symbol, evtl. unter dem Pfeil ^).
+  Linksklick = Einstellungen, Rechtsklick = Spinnen an/aus, Krabbeln, Beenden.
+- Die Spinnen laufen auf dem Hauptbildschirm über allem und halten sich an **Desktop-Icons**, der
+  **Taskleiste**, Buttons/Links/Texten im aktiven Fenster und – in Browsern und Dokumenten – an **einzelnen
+  Wörtern** fest (über UI Automation, die Windows-Bedienungshilfe-Schnittstelle).
+- PC-Gegenstücke zu Android: Klick statt Tippen, Mausrad → Abseilen, Tippen → sie hüpft um den Textcursor,
+  Windows-Benachrichtigung → sie rennt nach unten rechts, Leerlauf → sie schläft.
+- Akku/Leistung: höchstens 60 Bilder/s, nur der Bereich um die Spinnen wird neu gezeichnet, Ruhetakt mit 10 Hz,
+  versteckt bei Vollbild, in ausgewählten Programmen und bei gesperrtem PC.
+- Einstellungen: `%APPDATA%\Crawler\settings.json`, Fehlerprotokoll: `%APPDATA%\Crawler\log.txt`.
+
+![Windows](docs/windows-preview.png)
+
+Quellcode unter `windows/`: `Crawler.Core` (Spinnen, plattformunabhängig, SkiaSharp – derselbe Grafik-Kern wie
+Android), `Crawler.Windows` (Overlay, UI Automation, Taskleisten-Symbol, Einstellungen), `Crawler.RenderTest`
+(rendert Testbilder unter Linux). Bauen: `dotnet publish windows/Crawler.Windows -c Release`.
+
+## Installieren (Android)
 
 1. `release/Crawler-2.1.apk` aufs Handy laden und installieren (Installation aus unbekannten Quellen erlauben).
 2. App **Crawler** öffnen → **Bedienungshilfe einschalten** → „Crawler“ aktivieren.
