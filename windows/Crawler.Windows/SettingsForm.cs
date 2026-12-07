@@ -88,6 +88,13 @@ internal sealed class SettingsForm : Form
             + "Uhrzeit, ein paar Wörter in der Nähe der Spinne, ihre Laune und Erinnerungen – und schreibt daraus einen "
             + "Gedanken. Sie rechnet im Hintergrund mit niedriger Priorität (ein paar Sekunden pro Gedanke, ca. 2 GB "
             + "Arbeitsspeicher) und braucht einen Prozessor mit AVX2. Ist sie aus oder nicht möglich, kommen feste Sprüche.", 9));
+        col.Controls.Add(Check("Augen: V3 schaut sich ab und zu den Bildschirm an und kommentiert, was sie sieht",
+            settings.Eyes, v => settings.Eyes = v));
+        col.Controls.Add(Text_("Braucht die Datei Crawler-Augen.gguf im selben Ordner wie die EXE (eigener Download im "
+            + "GitHub-Release, ca. 850 MB). Alle 2,5–5 Minuten macht sie ein Foto von dem Monitor, auf dem sie sitzt, und "
+            + "das eingebaute Bildmodell schaut es an – nur im Arbeitsspeicher, nichts wird gespeichert oder verschickt. "
+            + "Bei Fenstern mit Passwort, Banking, Login oder Inkognito im Titel schaut sie weg, auf Akku auch. Ein Blick dauert je nach "
+            + "Prozessor etwa 15–60 Sekunden im Hintergrund (niedrige Priorität, ca. 1 GB zusätzlicher Arbeitsspeicher).", 9));
         col.Controls.Add(Text_("Laune der V3 (die erste, wenn mehrere laufen):", 9));
         var moodBars = new[] { ("Energie", Color.FromArgb(0x1D, 0xB9, 0x54)), ("Hunger", Pink), ("Neugier", Blue), ("Vertrauen", Color.FromArgb(0xF5, 0xA6, 0x23)) }
             .Select(m => MoodBar(m.Item1, m.Item2)).ToArray();

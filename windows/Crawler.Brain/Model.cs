@@ -18,6 +18,7 @@ public sealed unsafe class Model : IDisposable
     public readonly Gguf G;
     public readonly Tokenizer Tok;
     public readonly string Arch;
+    public int Dim => dim;
     readonly int nLayer, dim, nHead, nKv, headDim, ffn, vocab;
     public readonly int Ctx;
     readonly float eps, ropeBase;
@@ -31,6 +32,7 @@ public sealed unsafe class Model : IDisposable
     readonly List<int> cached = new();
     readonly int threads;
     readonly Pool pool;
+    public Pool Pool => pool;
     public string Info { get; }
 
     public Model(Gguf g, int ctx = 768, int threads = 0)
@@ -234,17 +236,21 @@ public sealed unsafe class Model : IDisposable
 
     // ------------------------------------------------------------ Vorwärtslauf
     /// <summary>Verarbeitet Token ab Position startPos und liefert die Logits des letzten.</summary>
-    float[] Forward(IReadOnlyList<int> toks, int startPos)
+    float[] Forward(IReadOnlyList<int> toks, int startPos, float[] embeds = null, bool bidirectional = false)
     {
-        int B = toks.Count;
+        int B = embeds != null ? embeds.Length / dim : toks.Count;
         int qDim = nHead * headDim, kvDim = nKv * headDim;
         var x = new float[B * dim];
         var xn = new float[B * dim];
-        fixed (float* xp = x)
-            for (int b = 0; b < B; b++)
-                Quant.Row(tokEmb.Type, tokEmb.Data + toks[b] * Quant.RowBytes(tokEmb.Type, dim), xp + b * dim, dim);
-        if (embScale != 1f)
-            for (int i = 0; i < B * dim; i++) x[i] *= embScale;
+        if (embeds != null) Array.Copy(embeds, x, x.Length); // Bild-Token: schon fertig, nicht skalieren
+        else
+        {
+            fixed (float* xp = x)
+                for (int b = 0; b < B; b++)
+                    Quant.Row(tokEmb.Type, tokEmb.Data + toks[b] * Quant.RowBytes(tokEmb.Type, dim), xp + b * dim, dim);
+            if (embScale != 1f)
+                for (int i = 0; i < B * dim; i++) x[i] *= embScale;
+        }
         var q = new float[B * qDim];
         var k = new float[B * kvDim];
         var v = new float[B * kvDim];
@@ -289,7 +295,7 @@ public sealed unsafe class Model : IDisposable
                     for (int idx = a0; idx < a1; idx++)
                     {
                         int b = idx / nHead, h = idx % nHead, kvh = h / group;
-                        int n = startPos + b + 1;
+                        int n = bidirectional ? startPos + B : startPos + b + 1;
                         float* qh = qp + (b * nHead + h) * headDim;
                         float max = float.MinValue;
                         for (int t = 0; t < n; t++)
@@ -381,10 +387,76 @@ public sealed unsafe class Model : IDisposable
         rnd ??= new Random();
         var toks = Tok.Encode(prompt);
         if (toks.Count + maxTokens >= Ctx) toks = toks.Skip(toks.Count + maxTokens - Ctx + 1).ToList();
+        float[] logits = Feed(toks, cancel);
+        if (logits == null) return null;
+        return Continue(logits, maxTokens, temperature, topP, rnd, cancel, stopAt);
+    }
+
+    /// <summary>
+    /// Wie Generate, aber mit einem Bild zwischen zwei Textstücken:
+    /// before + [Bild-Token] + after. Gemma 3: before endet auf &lt;start_of_image&gt;.
+    /// </summary>
+    public string GenerateWithImage(string before, float[] image, string after, int maxTokens = 40, float temperature = 0.8f,
+                                    float topP = 0.9f, Random rnd = null, Func<bool> cancel = null, Func<string, bool> stopAt = null)
+    {
+        rnd ??= new Random();
+        var t1 = Tok.Encode(before);
+        int nImg = image.Length / dim;
+        var t2 = Tok.Encode(after, addBos: false);
+        if (t1.Count + nImg + t2.Count + maxTokens >= Ctx) throw new InvalidOperationException("Kontext zu klein für das Bild");
+        if (Feed(t1, cancel) == null) return null;
+        // Bild-Token gemeinsam verarbeiten, untereinander in beide Richtungen sichtbar
+        Forward(Array.Empty<int>(), cached.Count, image, bidirectional: true);
+        for (int i = 0; i < nImg; i++) cached.Add(-1); // nie wiederverwenden
+        float[] logits = null;
+        for (int i = 0; i < t2.Count; i += 64)
+        {
+            if (cancel?.Invoke() == true) return null;
+            var part = t2.GetRange(i, Math.Min(64, t2.Count - i));
+            logits = Forward(part, cached.Count);
+            cached.AddRange(part);
+        }
+        PromptEnd = cached.Count;
+        return Continue(logits, maxTokens, temperature, topP, rnd, cancel, stopAt);
+    }
+
+    /// <summary>Wo bei GenerateWithImage die Antwort begann (zum Weiterreden mit Extend).</summary>
+    public int PromptEnd { get; private set; }
+
+    /// <summary>Stand des Zwischenspeichers (für Extend).</summary>
+    public int Mark => cached.Count;
+
+    /// <summary>
+    /// Setzt das Gespräch ab Stand <paramref name="mark"/> mit weiterem Text fort (ohne BOS) und erzeugt
+    /// dann Text. Was ab mark schon gleich verarbeitet wurde, wird wiederverwendet.
+    /// </summary>
+    public string Extend(int mark, string text, int maxTokens = 40, float temperature = 0.8f, float topP = 0.9f,
+                         Random rnd = null, Func<bool> cancel = null, Func<string, bool> stopAt = null)
+    {
+        rnd ??= new Random();
+        var toks = Tok.Encode(text, addBos: false);
+        if (mark > cached.Count) throw new InvalidOperationException("Stand nicht mehr im Zwischenspeicher");
+        if (mark + toks.Count + maxTokens >= Ctx) throw new InvalidOperationException("Kontext zu klein");
+        int common = 0;
+        while (mark + common < cached.Count && common < toks.Count - 1 && cached[mark + common] == toks[common]) common++;
+        cached.RemoveRange(mark + common, cached.Count - mark - common);
+        float[] logits = null;
+        for (int i = common; i < toks.Count; i += 64)
+        {
+            if (cancel?.Invoke() == true) return null;
+            var part = toks.GetRange(i, Math.Min(64, toks.Count - i));
+            logits = Forward(part, cached.Count);
+            cached.AddRange(part);
+        }
+        return Continue(logits, maxTokens, temperature, topP, rnd, cancel, stopAt);
+    }
+
+    /// <summary>Token einspeisen; gleicher Anfang wie beim letzten Mal wird wiederverwendet.</summary>
+    float[] Feed(List<int> toks, Func<bool> cancel)
+    {
         int common = 0;
         while (common < cached.Count && common < toks.Count - 1 && cached[common] == toks[common]) common++;
         cached.RemoveRange(common, cached.Count - common);
-        // in Stücken verarbeiten (begrenzt den Speicher)
         float[] logits = null;
         for (int i = common; i < toks.Count; i += 64)
         {
@@ -393,6 +465,11 @@ public sealed unsafe class Model : IDisposable
             logits = Forward(part, i);
             cached.AddRange(part);
         }
+        return logits;
+    }
+
+    string Continue(float[] logits, int maxTokens, float temperature, float topP, Random rnd, Func<bool> cancel, Func<string, bool> stopAt)
+    {
         var bytes = new List<byte>();
         var recent = new List<int>();
         for (int n = 0; n < maxTokens; n++)

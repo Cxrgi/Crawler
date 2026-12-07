@@ -39,6 +39,60 @@ public static unsafe class Kernels
         }
     }
 
+    /// <summary>Eingabe (n Werte, Vielfaches von 32) → pro 32er-Block ein Faktor + 32 int8.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    public static void QuantizeQ8(float* x, int n, float* d, sbyte* q)
+    {
+        for (int b = 0; b < n / 32; b++, x += 32, q += 32)
+        {
+            float amax = 0;
+            for (int i = 0; i < 32; i++) amax = MathF.Max(amax, MathF.Abs(x[i]));
+            d[b] = amax / 127f;
+            float id = amax > 0 ? 127f / amax : 0;
+            for (int i = 0; i < 32; i++) q[i] = (sbyte)MathF.Round(x[i] * id);
+        }
+    }
+
+    /// <summary>int8-Zeile (32er-Blöcke) · int8-Eingabe.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    public static float DotQ8(sbyte* w, float* dw, sbyte* x, float* dx, int blocks)
+    {
+        var ones = Vector256.Create((short)1);
+        var acc = Vector256<float>.Zero;
+        for (int i = 0; i < blocks; i++, w += 32, x += 32)
+        {
+            var wv = Avx.LoadVector256(w);
+            var p = Avx2.MultiplyAddAdjacent(Avx2.MultiplyAddAdjacent(Avx2.Abs(wv), Avx2.Sign(Avx.LoadVector256(x), wv)), ones);
+            acc = Fma.MultiplyAdd(Vector256.Create(dw[i] * dx[i]), Avx.ConvertToVector256Single(p), acc);
+        }
+        return Hsum(acc);
+    }
+
+    /// <summary>Wie DotQ8 für 4 Eingaben gleichzeitig (Abstand stride bzw. dstride).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    public static void DotQ8x4(sbyte* w, float* dw, sbyte* x, float* dx, int stride, int dstride, int blocks, float* outp)
+    {
+        var ones = Vector256.Create((short)1);
+        Vector256<float> a0 = default, a1 = default, a2 = default, a3 = default;
+        sbyte* x1 = x + stride, x2 = x + 2 * stride, x3 = x + 3 * stride;
+        float* d1 = dx + dstride, d2 = dx + 2 * dstride, d3 = dx + 3 * dstride;
+        for (int i = 0; i < blocks; i++, w += 32)
+        {
+            var wv = Avx.LoadVector256(w);
+            var aw = Avx2.Abs(wv);
+            int o = i * 32;
+            float wd = dw[i];
+            a0 = Fma.MultiplyAdd(Vector256.Create(wd * dx[i]), Avx.ConvertToVector256Single(Avx2.MultiplyAddAdjacent(Avx2.MultiplyAddAdjacent(aw, Avx2.Sign(Avx.LoadVector256(x + o), wv)), ones)), a0);
+            a1 = Fma.MultiplyAdd(Vector256.Create(wd * d1[i]), Avx.ConvertToVector256Single(Avx2.MultiplyAddAdjacent(Avx2.MultiplyAddAdjacent(aw, Avx2.Sign(Avx.LoadVector256(x1 + o), wv)), ones)), a1);
+            a2 = Fma.MultiplyAdd(Vector256.Create(wd * d2[i]), Avx.ConvertToVector256Single(Avx2.MultiplyAddAdjacent(Avx2.MultiplyAddAdjacent(aw, Avx2.Sign(Avx.LoadVector256(x2 + o), wv)), ones)), a2);
+            a3 = Fma.MultiplyAdd(Vector256.Create(wd * d3[i]), Avx.ConvertToVector256Single(Avx2.MultiplyAddAdjacent(Avx2.MultiplyAddAdjacent(aw, Avx2.Sign(Avx.LoadVector256(x3 + o), wv)), ones)), a3);
+        }
+        outp[0] = Hsum(a0);
+        outp[1] = Hsum(a1);
+        outp[2] = Hsum(a2);
+        outp[3] = Hsum(a3);
+    }
+
     static readonly Vector256<sbyte>[] Q3Shuffle = BuildQ3Shuffle();
     static readonly Vector128<sbyte>[] Q6Shuffle = BuildQ6Shuffle();
 

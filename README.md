@@ -37,10 +37,11 @@ Für alle Spinnen einstellbar: Größe, Tempo, Schild, Markierung der gegriffene
 - Bei Vollbild (Videos, Spiele) und in ausgewählten Apps („Apps ohne Spinnen“) werden sie versteckt.
 - Bildschirm aus → alles pausiert.
 
-## Windows 10 / 11 (aktuelle Version 4.0)
+## Windows 10 / 11 (aktuelle Version 5.0)
 
-**Download: [GitHub-Release v4.0](../../releases/tag/v4.0)** – `Crawler-Windows-4.0.exe` (2 GB, mit eingebauter KI)
-oder `Crawler-Windows-4.0-ohne-KI.exe` (60 MB, feste Sprüche). Einfach starten – keine Installation, nichts wird
+**Download: [GitHub-Releases](../../releases)** – `Crawler-Windows-<Version>.exe` (2 GB, mit eingebauter KI)
+oder `Crawler-Windows-<Version>-ohne-KI.exe` (60 MB, feste Sprüche). Optional dazu **`Crawler-Augen.gguf`**
+(850 MB) in denselben Ordner legen – dann kann V3 den Bildschirm sehen (siehe unten). Einfach starten – keine Installation, nichts wird
 heruntergeladen oder entpackt. Löschst du die EXE, ist alles weg (bis auf Einstellungen/Gedächtnis in
 `%APPDATA%\Crawler`).
 
@@ -62,6 +63,22 @@ Uhrzeit, Wörter in der Nähe der Spinne, Laune, Erinnerungen – und formuliert
 
 Ein Gedanke dauert ein paar Sekunden im Hintergrund (niedrige Priorität), das Modell braucht ca. 2 GB Arbeitsspeicher.
 Alles bleibt auf dem PC. Ohne AVX2 oder mit ausgeschalteter KI kommen feste Sprüche.
+
+### Augen (V3, ab 5.0)
+
+Liegt `Crawler-Augen.gguf` neben der EXE, kann V3 **den Bildschirm wirklich sehen**. Alle 2,5–5 Minuten fotografiert
+sie den Monitor, auf dem sie sitzt; das Bildmodell (Gemma 3 Vision: SigLIP-Encoder, 896 × 896 Pixel → 256 Bild-Token,
+ebenfalls in der eigenen C#-Engine) beschreibt erst sachlich, was zu sehen ist, dann macht die Spinne daraus einen
+Kommentar. Beispiele aus dem Test:
+
+> Code mit `ZeroDivisionError` → *Division durch Null? Was für ein Drama.*
+> Discord „heute Abend Minecraft? ich hab endlich die Netherfestung gefunden“ → *Schon Nether gefunden? Jetzt wird's ernst.*
+
+Das Foto bleibt nur im Arbeitsspeicher; nichts wird gespeichert oder verschickt. Bei Fenstern mit Passwort, Banking,
+Login oder Inkognito im Titel und auf Akku schaut sie nicht hin. Ein Blick rechnet je nach Prozessor ca. 15–60 s im
+Hintergrund (niedrige Priorität, ca. 1 GB zusätzlicher Arbeitsspeicher). Was sie zuletzt gesehen hat, steht in den
+Einstellungen in der Statuszeile. Abschaltbar unter *Einstellungen → V3 Smart → Augen*. Die Augen sind eine eigene Datei,
+weil GitHub höchstens 2 GB pro Datei erlaubt und die EXE mit Sprachmodell schon knapp darunter liegt.
 
 *Gemma is provided under and subject to the Gemma Terms of Use found at
 [ai.google.dev/gemma/terms](https://ai.google.dev/gemma/terms).*

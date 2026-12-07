@@ -80,10 +80,10 @@ public sealed class Tokenizer
     }
 
     /// <summary>Text → Token. Spezialtokens wie &lt;|im_start|&gt; werden als solche erkannt.</summary>
-    public List<int> Encode(string text)
+    public List<int> Encode(string text, bool addBos = true)
     {
         var res = new List<int>();
-        if (Bos >= 0) res.Add(Bos);
+        if (Bos >= 0 && addBos) res.Add(Bos);
         int i = 0;
         while (i < text.Length)
         {
